@@ -7,6 +7,10 @@ import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.os.SystemClock;
 
+import java.io.BufferedOutputStream;
+import java.io.FileDescriptor;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
@@ -42,7 +46,19 @@ final class AudioServer {
         accepted = true;
         server.close();
 
-        Protocol.Channel channel = new Protocol.Channel(client.getInputStream(), client.getOutputStream());
+        try {
+            run(new Protocol.Channel(client.getInputStream(), client.getOutputStream()), prebufferMs, muteMic);
+        } finally {
+            client.close();
+        }
+    }
+
+    static void serveStdio(int prebufferMs, boolean muteMic) throws Exception {
+        run(new Protocol.Channel(new FileInputStream(FileDescriptor.in),
+                new BufferedOutputStream(new FileOutputStream(FileDescriptor.out))), prebufferMs, muteMic);
+    }
+
+    private static void run(Protocol.Channel channel, int prebufferMs, boolean muteMic) throws Exception {
         channel.sendText(Protocol.HELLO, "PhoneBridge " + Protocol.VERSION + " "
                 + Protocol.SAMPLE_RATE + " " + Protocol.FRAME_MS);
         CallWatcher watcher = new CallWatcher(channel, prebufferMs, muteMic);
@@ -55,7 +71,6 @@ final class AudioServer {
                 calls.stop();
             }
             watcher.stop();
-            client.close();
         }
     }
 
@@ -80,6 +95,9 @@ final class AudioServer {
             }
             if (frame.type == Protocol.UPLINK) {
                 watcher.uplink(frame.payload);
+            } else if (frame.type == Protocol.STATUS) {
+                // Asked rather than sent on a timer, which would stop while the phone sleeps.
+                channel.sendText(Protocol.STATUS, "alive");
             } else if (frame.type == Protocol.COMMAND) {
                 String command = new String(frame.payload, StandardCharsets.UTF_8);
                 try {

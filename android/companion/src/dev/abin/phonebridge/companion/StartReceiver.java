@@ -8,8 +8,6 @@ import android.content.Intent;
 public final class StartReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (new WirelessDebugging(context).isWanted()) {
-            KeeperService.start(context);
-        }
+        KeeperService.follow(context);
     }
 }

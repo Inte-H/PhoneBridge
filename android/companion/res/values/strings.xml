@@ -3,11 +3,20 @@
     <string name="app_name">PhoneBridge Companion</string>
     <string name="keep_on">Turn on Wireless debugging on Wi-Fi</string>
     <string name="about">Lets PhoneBridge on your Mac reach this phone on the same Wi-Fi, without a cable, also after a restart.</string>
-    <string name="channel">Wireless debugging</string>
-    <string name="notification">Keeping Wireless debugging on while on Wi-Fi</string>
+    <string name="channel">Connection to the Mac</string>
+    <string name="notification">Keeping PhoneBridge reachable while on Wi-Fi</string>
     <string name="status_off">Off. Wireless debugging stays as you set it.</string>
     <string name="status_permission">Needs a permission that only adb can give. With the phone connected to adb on the Mac, run:</string>
     <string name="status_developer">Developer options are off. Turn them on: Settings › About phone, then tap the build number seven times.</string>
     <string name="status_waiting">Waiting. Wireless debugging is off; it is turned on when the phone joins Wi-Fi. If Android asks whether to allow it on this network, tap Always allow.</string>
     <string name="status_on">Wireless debugging is on.</string>
+    <string name="root_link">Connect without adb (rooted phones)</string>
+    <string name="root_about">Lets a paired Mac on the same Wi-Fi carry call audio with USB and Wireless debugging off. The connection is encrypted, and only Macs you pair here can use it.</string>
+    <string name="root_off">Off.</string>
+    <string name="root_missing">Needs root. Allow PhoneBridge Companion in your root manager, then open this app again.</string>
+    <string name="root_no_wifi">Waiting for Wi-Fi.</string>
+    <string name="root_failed">Couldn\'t start listening on this Wi-Fi. Turn this off and on to try again.</string>
+    <string name="root_listening">Ready for paired Macs on this Wi-Fi. To add one, tap Pair a Mac, then type the code in PhoneBridge on the Mac, under Settings, within three minutes.</string>
+    <string name="pair">Pair a Mac</string>
+    <string name="unpair">Remove %1$s</string>
 </resources>

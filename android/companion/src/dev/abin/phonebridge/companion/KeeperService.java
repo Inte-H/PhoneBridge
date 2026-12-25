@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.database.ContentObserver;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
@@ -20,7 +21,10 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 
-/** Turns Wireless debugging on when the phone joins Wi-Fi, and again if it drops there. */
+/**
+ * Keeps PhoneBridge's ways in open while on Wi-Fi: Wireless debugging, turned
+ * on when the phone joins and again if it drops there, and the {@link RootLink}.
+ */
 public final class KeeperService extends Service {
     private static final String CHANNEL = "keeper";
     private static final int NOTIFICATION = 1;
@@ -30,6 +34,16 @@ public final class KeeperService extends Service {
         @Override
         public void onAvailable(Network network) {
             turnOnSoon();
+        }
+
+        @Override
+        public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
+            rootLink.onWifi(network, properties);
+        }
+
+        @Override
+        public void onLost(Network network) {
+            rootLink.onWifiLost(network);
         }
     };
     private final ContentObserver setting = new ContentObserver(handler) {
@@ -42,20 +56,25 @@ public final class KeeperService extends Service {
     private final Drops drops = new Drops();
     /** Whether the last try was missing a permission or Developer options. */
     private boolean blocked;
+    private boolean wasWanted;
     private WirelessDebugging debugging;
+    private RootLink rootLink;
 
-    static void start(Context context) {
-        context.startForegroundService(new Intent(context, KeeperService.class));
-    }
-
-    static void stop(Context context) {
-        context.stopService(new Intent(context, KeeperService.class));
+    static void follow(Context context) {
+        Intent service = new Intent(context, KeeperService.class);
+        if (new WirelessDebugging(context).isWanted() || RootLink.of(context).isWanted()) {
+            context.startForegroundService(service);
+        } else {
+            context.stopService(service);
+        }
     }
 
     @Override
     public void onCreate() {
         super.onCreate();
         debugging = new WirelessDebugging(this);
+        wasWanted = debugging.isWanted();
+        rootLink = RootLink.of(this);
         showNotification();
         NetworkRequest request = new NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -71,8 +90,20 @@ public final class KeeperService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (blocked && debugging.status() == Status.READY) {
-            turnOnSoon();
+        boolean wanted = debugging.isWanted();
+        // Joining Wi-Fi may have passed while only the root link kept this service running.
+        if (blocked || wanted && !wasWanted) {
+            Status status = debugging.status();
+            blocked = isBlocked(status);
+            if (status == Status.READY) {
+                turnOnSoon();
+            }
+        }
+        wasWanted = wanted;
+        if (rootLink.isWanted()) {
+            rootLink.start();
+        } else {
+            rootLink.stop();
         }
         return START_STICKY;
     }
@@ -82,6 +113,8 @@ public final class KeeperService extends Service {
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(wifi);
         getContentResolver().unregisterContentObserver(setting);
         handler.removeCallbacksAndMessages(null);
+        rootLink.stop();
+        rootLink.forgetNetworks();
         super.onDestroy();
     }
 

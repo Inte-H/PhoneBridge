@@ -8,6 +8,8 @@ set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 APP="$ROOT/android/companion"
+# Packaged too, for the connection that runs the helper through root.
+HELPER="$ROOT/android/helper"
 OUT="$APP/build"
 APK="$OUT/phonebridge-companion.apk"
 # Wireless debugging arrived in Android 11.
@@ -42,22 +44,25 @@ ANDROID_JAR="$SDK/platforms/$PLATFORM/android.jar"
 [ -f "$ANDROID_JAR" ] || fail "missing $ANDROID_JAR"
 
 rm -rf "$OUT"
-mkdir -p "$OUT/test" "$OUT/gen" "$OUT/classes" "$OUT/dex"
+mkdir -p "$OUT/test" "$OUT/gen" "$OUT/classes" "$OUT/stubs" "$OUT/dex"
 
-"$JAVA_HOME/bin/javac" --release 11 -d "$OUT/test" \
-  "$APP/src/dev/abin/phonebridge/companion/Status.java" \
-  "$APP/src/dev/abin/phonebridge/companion/Drops.java" "$APP"/test/dev/abin/phonebridge/companion/*Test.java
+PLAIN="$APP/src/dev/abin/phonebridge/companion"
+"$JAVA_HOME/bin/javac" --release 11 -d "$OUT/test" "$PLAIN/Status.java" "$PLAIN/Drops.java" \
+  "$PLAIN/Fingerprint.java" "$PLAIN/Pairing.java" "$PLAIN/LinkServer.java" \
+  "$APP"/test/dev/abin/phonebridge/companion/*Test.java
 for test in "$APP"/test/dev/abin/phonebridge/companion/*Test.java; do
   "$JAVA_HOME/bin/java" -cp "$OUT/test" "dev.abin.phonebridge.companion.$(basename "$test" .java)"
 done
 
 "$TOOLS/aapt2" compile --dir "$APP/res" -o "$OUT/res.zip"
 "$TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest "$APP/AndroidManifest.xml" --java "$OUT/gen" \
-  --min-sdk-version "$MIN_API" --target-sdk-version 36 --version-code 1 --version-name 0.1.0 \
+  --min-sdk-version "$MIN_API" --target-sdk-version 36 --version-code 2 --version-name 0.2.0 \
   -o "$OUT/unsigned.apk" "$OUT/res.zip"
-"$JAVA_HOME/bin/javac" -nowarn --release 11 -cp "$ANDROID_JAR" -d "$OUT/classes" \
-  $(find "$APP/src" "$OUT/gen" -name '*.java')
-"$TOOLS/d8" --min-api "$MIN_API" --lib "$ANDROID_JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
+# Stand-ins for system APIs the public SDK leaves out: compiled against, never packaged.
+"$JAVA_HOME/bin/javac" -nowarn --release 11 -cp "$ANDROID_JAR" -d "$OUT/stubs" $(find "$HELPER/stubs" -name '*.java')
+"$JAVA_HOME/bin/javac" -nowarn --release 11 -cp "$ANDROID_JAR:$OUT/stubs" -d "$OUT/classes" \
+  $(find "$APP/src" "$HELPER/src" "$OUT/gen" -name '*.java')
+"$TOOLS/d8" --min-api "$MIN_API" --lib "$ANDROID_JAR" --classpath "$OUT/stubs" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 (cd "$OUT/dex" && zip -q "$OUT/unsigned.apk" classes.dex)
 "$TOOLS/zipalign" -f 4 "$OUT/unsigned.apk" "$APK"
 

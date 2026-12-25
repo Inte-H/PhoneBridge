@@ -27,7 +27,7 @@ final class Protocol {
     static final int UPLINK = 'U';
     /** Phone to Mac: something stopped working, as text. */
     static final int ERROR = 'E';
-    /** Phone to Mac: progress, as text. */
+    /** Phone to Mac: progress, as text. Mac to phone: asks for one, to see that the phone is still there. */
     static final int STATUS = 'S';
     /** Phone to Mac: "1" when a call's audio is live, "0" when it ends. */
     static final int CALL = 'C';
