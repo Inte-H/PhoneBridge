@@ -24,7 +24,7 @@ const CONNECTION_LABELS = {
 };
 const CONNECTION_HELP = {
   automatic:
-    "Uses the USB cable when it's plugged in, otherwise Tailscale, which works on any network including the phone's hotspot, then the hotspot or your Wi-Fi. It checks each connection first and reconnects by itself if call audio drops.",
+    "Uses the USB cable when it's plugged in, otherwise Tailscale, which works on any network including the phone's hotspot, then the hotspot or your Wi-Fi. On the same Wi-Fi it also finds a paired phone that has Wireless debugging on. It checks each connection first and reconnects by itself if call audio drops.",
   usb: "Plug the phone in and allow USB debugging. Most reliable, and it keeps the phone charged.",
   wifi:
     "Phone and Mac on the same network. Plug in the cable once and press Set up wireless (again after the phone restarts). Some routers keep devices apart; use the hotspot or Tailscale then.",

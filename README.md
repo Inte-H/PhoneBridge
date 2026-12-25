@@ -117,12 +117,25 @@ That's enough to control calls; the conversation itself stays on the phone.
 
 | Option | Use it when | Good to know |
 |---|---|---|
-| **Automatic** | You want PhoneBridge to choose | Uses the cable when it's plugged in, otherwise Tailscale, then the phone's hotspot or a saved Wi-Fi address. It checks each connection before using it, prefers a direct route over a relayed one, and reconnects by itself if call audio drops. |
+| **Automatic** | You want PhoneBridge to choose | Uses the cable when it's plugged in, otherwise Tailscale, then the phone's hotspot or a saved Wi-Fi address, then a phone on the same network with **Wireless debugging** on (Android 11 or later, [paired once](#pairing-over-wi-fi) with this Mac). It checks each connection before using it, prefers a direct route over a relayed one, and reconnects by itself if call audio drops. |
 | **USB cable** | You're at your desk | Most reliable, lowest delay, and it charges the phone. |
 | **Same Wi-Fi network** | The phone and Mac share a network | Press **Set up wireless** once with the cable plugged in, and again whenever the phone restarts. Some routers keep devices apart ("AP" or "client isolation"); use the hotspot or Tailscale there. |
 | **The phone's hotspot** | You have no shared Wi-Fi | Join the phone's hotspot from the Mac's Wi-Fi menu. A Mac on wired internet keeps using it. Set up wireless with the cable after each phone restart. |
 | **Tailscale** | Any network: the same Wi-Fi, the phone's hotspot, or different networks | Install Tailscale on both and sign in to the same account. It goes direct when both are on the same network, keeps the same address everywhere so call audio survives the Mac changing networks, and relays (with a little more delay) only when nothing else gets through. Set up wireless with the cable after each phone restart. |
 | **An address I type** | Anything else that reaches the phone's adb port | For example another VPN's address, with port 5555 unless you changed it. |
+
+#### Pairing over Wi-Fi
+
+With the phone and the Mac on the same network, no cable is needed:
+
+1. On the phone, turn on **Developer options › Wireless debugging**, and allow
+   it on this network.
+2. Open **Wireless debugging** and tap **Pair device with pairing code**.
+3. On the Mac, run `adb pair <address shown there>` and type the code.
+
+After that, **Automatic** finds the phone by itself on any network where
+Wireless debugging is on, even when its address changes. Android turns
+Wireless debugging off when the phone restarts or leaves the network.
 
 **Set up wireless** makes the phone's adb also listen on Wi-Fi (port 5555)
 until the phone restarts. The phone still has to approve each computer, but only
