@@ -10,11 +10,13 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::adb::{Adb, AdbDevice, ConnectFailure};
+use crate::adb::{Adb, AdbDevice, AdvertisedPhone, ConnectFailure};
 
 /// The port `adb tcpip` makes the phone listen on.
 pub const ADB_PORT: u16 = 5555;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+/// A freshly started adb server takes up to about three seconds to list a phone.
+const DISCOVERY_WAIT: Duration = Duration::from_millis(3500);
 const AUTHORIZE_WAIT: Duration = Duration::from_secs(4);
 const TAILSCALE_CLIS: [&str; 3] = [
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
@@ -221,18 +223,40 @@ fn wifi(adb: &Adb, devices: &[AdbDevice], saved: Option<&str>) -> Result<Target,
 /// A phone on this network advertising Android's wireless debugging. The
 /// error is `None` when no phone advertises it.
 fn advertised(adb: &Adb, devices: &[AdbDevice]) -> Result<Target, Option<String>> {
-    let addresses = adb.mdns_addresses().unwrap_or_else(|error| {
-        log::warn!("logName=mdnsLookupFailed, error={error}");
-        Vec::new()
-    });
+    let deadline = Instant::now() + DISCOVERY_WAIT;
+    let mut phones = lookup(adb);
+    while phones.is_empty() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(250));
+        phones = lookup(adb);
+    }
     let mut last_error = None;
-    for address in addresses {
-        match connect_checked(adb, devices, &address, Via::Wifi) {
+    for phone in phones {
+        match connect_checked(adb, devices, &phone.address, Via::Wifi) {
             Ok(target) => return Ok(target),
             Err(error) => last_error = Some(error),
         }
     }
     Err(last_error)
+}
+
+/// The phone behind `relayed`, reached directly because it advertises itself
+/// on this network. Other phones are left alone, and nothing waits for one to
+/// appear: the relay already works.
+fn advertised_directly(adb: &Adb, devices: &[AdbDevice], relayed: &Target) -> Option<Target> {
+    let phones = lookup(adb);
+    if phones.is_empty() {
+        return None;
+    }
+    let serial_number = adb.shell(&relayed.serial, "getprop ro.serialno").ok()?;
+    let phone = phones.iter().find(|phone| phone.has_serial_number(serial_number.trim()))?;
+    connect_checked(adb, devices, &phone.address, Via::Wifi).ok()
+}
+
+fn lookup(adb: &Adb) -> Vec<AdvertisedPhone> {
+    adb.mdns_phones().unwrap_or_else(|error| {
+        log::warn!("logName=mdnsLookupFailed, error={error}");
+        Vec::new()
+    })
 }
 
 fn hotspot(adb: &Adb, devices: &[AdbDevice]) -> Result<Target, String> {
@@ -296,11 +320,12 @@ fn wireless(adb: &Adb, devices: &[AdbDevice], candidates: Vec<(String, Via)>) ->
         }
     }
     // Looked up last, so a phone found any other way connects without the wait.
-    match advertised(adb, devices) {
-        Ok(target) => return Ok(target),
-        Err(error) => last_error = error.or(last_error),
+    if let Some(relayed) = relayed {
+        return Ok(advertised_directly(adb, devices, &relayed).unwrap_or(relayed));
     }
-    relayed.ok_or_else(|| {
+    advertised(adb, devices).map_err(|error| {
+        // The user's own phone explains more than a stranger's on the same network.
+        let last_error = last_error.or(error);
         let tried = last_error.map(|error| format!(" ({error})")).unwrap_or_default();
         format!(
             "Couldn't find the phone{tried}. Plug it in with a USB cable, or set up a wireless \
@@ -639,19 +664,22 @@ mod tests {
         );
     }
 
-    /// An adb whose `mdns services` advertises `address`, if given, and that
-    /// reports every address it is asked to connect to as ready.
-    fn advertising_adb(label: &str, address: Option<&str>) -> (Adb, PathBuf) {
+    /// An adb whose `mdns services` advertises `phone` (serial number, address),
+    /// if given. Every address it connects to is a ready phone, numbered R58.
+    fn advertising_adb(label: &str, phone: Option<(&str, &str)>) -> (Adb, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("phonebridge-mdns-{label}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let service = address.map_or(String::new(), |a| format!("adb-R58-AbCdEf\t_adb-tls-connect._tcp\t{a}\n"));
+        let service = phone.map_or(String::new(), |(number, address)| {
+            format!("adb-{number}-AbCdEf\t_adb-tls-connect._tcp\t{address}\n")
+        });
         std::fs::write(dir.join("services"), format!("List of discovered mdns services\n{service}")).unwrap();
         let script = format!(
             "#!/bin/sh\ncd '{}'\ncase \"$1\" in\n\
              mdns) echo asked >> lookups; cat services ;;\n\
              connect) echo \"$2 device\" >> connected; echo \"connected to $2\" ;;\n\
              devices) cat connected ;;\n\
+             -s) echo R58 ;;\n\
              esac\n",
             dir.display()
         );
@@ -672,7 +700,7 @@ mod tests {
         let (_phone, address) = listening();
         let (closed, router) = listening();
         drop(closed);
-        let (adb, dir) = advertising_adb("found", Some(&address));
+        let (adb, dir) = advertising_adb("found", Some(("R58", &address)));
         let target = wireless(&adb, &[], vec![(router, Via::Hotspot)]);
         assert_eq!(target, Ok(Target { serial: address, via: Via::Wifi }));
         std::fs::remove_dir_all(dir).unwrap();
@@ -682,7 +710,7 @@ mod tests {
     fn automatic_keeps_the_usual_routes_ahead_of_advertised_phones() {
         let (_hotspot, usual) = listening();
         let (_phone, address) = listening();
-        let (adb, dir) = advertising_adb("usual", Some(&address));
+        let (adb, dir) = advertising_adb("usual", Some(("R58", &address)));
         let target = wireless(&adb, &[], vec![(usual.clone(), Via::Hotspot)]);
         assert_eq!(target, Ok(Target { serial: usual, via: Via::Hotspot }));
         assert!(!dir.join("lookups").exists(), "no lookup when a usual route works");
@@ -690,17 +718,47 @@ mod tests {
     }
 
     #[test]
-    fn automatic_relays_only_when_no_phone_is_advertised() {
+    fn automatic_leaves_a_relay_only_for_the_same_phone() {
         let (_relay, relay) = listening();
         let (_phone, address) = listening();
         let relayed = || vec![(relay.clone(), Via::TailscaleRelay)];
 
-        let (adb, dir) = advertising_adb("direct", Some(&address));
-        assert_eq!(wireless(&adb, &[], relayed()), Ok(Target { serial: address, via: Via::Wifi }));
+        let (adb, dir) = advertising_adb("direct", Some(("R58", &address)));
+        assert_eq!(wireless(&adb, &[], relayed()), Ok(Target { serial: address.clone(), via: Via::Wifi }));
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let (adb, dir) = advertising_adb("tablet", Some(("TAB9", &address)));
+        assert_eq!(wireless(&adb, &[], relayed()).map(|t| t.via), Ok(Via::TailscaleRelay));
         std::fs::remove_dir_all(dir).unwrap();
 
         let (adb, dir) = advertising_adb("relayed", None);
         assert_eq!(wireless(&adb, &[], relayed()).map(|t| t.via), Ok(Via::TailscaleRelay));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn automatic_waits_for_adb_to_discover_the_phone() {
+        let (_phone, address) = listening();
+        let (adb, dir) = advertising_adb("late", None);
+        let services = dir.join("services");
+        let late = address.clone();
+        let discovery = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(600));
+            std::fs::write(services, format!("adb-R58-AbCdEf\t_adb-tls-connect._tcp\t{late}\n")).unwrap();
+        });
+        assert_eq!(wireless(&adb, &[], Vec::new()), Ok(Target { serial: address, via: Via::Wifi }));
+        discovery.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn automatic_explains_the_users_phone_before_a_strangers() {
+        let (closed, own) = listening();
+        let (also_closed, stranger) = listening();
+        drop((closed, also_closed));
+        let (adb, dir) = advertising_adb("stranger", Some(("X1", &stranger)));
+        let error = wireless(&adb, &[], vec![(own.clone(), Via::Wifi)]).unwrap_err();
+        assert!(error.contains(&own) && !error.contains(&stranger), "{error}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -32,6 +32,23 @@ pub struct AdbDevice {
     pub usb: bool,
 }
 
+/// A phone advertising Android's wireless debugging on this network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvertisedPhone {
+    /// `adb-<serial number>-<random>`.
+    pub name: String,
+    pub address: String,
+}
+
+impl AdvertisedPhone {
+    pub fn has_serial_number(&self, serial_number: &str) -> bool {
+        self.name
+            .strip_prefix("adb-")
+            .and_then(|rest| rest.strip_prefix(serial_number))
+            .is_some_and(|rest| rest.starts_with('-'))
+    }
+}
+
 impl AdbDevice {
     pub fn is_ready(&self) -> bool {
         self.state == "device"
@@ -166,7 +183,7 @@ impl Adb {
     }
 
     /// `adb mdns services`: phones advertising Android's wireless debugging.
-    pub fn mdns_addresses(&self) -> Result<Vec<String>, AdbError> {
+    pub fn mdns_phones(&self) -> Result<Vec<AdvertisedPhone>, AdbError> {
         self.run("look for wireless-debugging phones", &["mdns", "services"], QUICK)
             .map(|out| parse_mdns(&out))
     }
@@ -304,19 +321,23 @@ pub fn parse_connect(output: &str) -> Result<(), ConnectFailure> {
     }
 }
 
-/// Addresses of `_adb-tls-connect._tcp` services from `adb mdns services`.
 /// Quotes `text` as one word for the phone's shell, which runs every
 /// `adb shell` command line: nothing inside can end the word or run code.
 pub fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-pub fn parse_mdns(output: &str) -> Vec<String> {
+/// The `_adb-tls-connect._tcp` services from `adb mdns services`.
+pub fn parse_mdns(output: &str) -> Vec<AdvertisedPhone> {
     output
         .lines()
         .filter(|line| line.contains("_adb-tls-connect._tcp"))
-        .filter_map(|line| line.split_whitespace().last().map(str::to_owned))
-        .filter(|address| address.contains(':'))
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let name = fields.next()?.to_owned();
+            let address = fields.last()?.to_owned();
+            address.contains(':').then_some(AdvertisedPhone { name, address })
+        })
         .collect()
 }
 
@@ -412,7 +433,13 @@ mod tests {
         let output = "List of discovered mdns services\n\
             adb-ABCD1234EFGH-AbCdEf\t_adb-tls-connect._tcp\t192.168.1.20:37123\n\
             adb-ABCD1234EFGH-AbCdEf\t_adb-tls-pairing._tcp\t192.168.1.20:41000\n";
-        assert_eq!(parse_mdns(output), vec!["192.168.1.20:37123".to_owned()]);
+        let phones = parse_mdns(output);
+        assert_eq!(
+            phones,
+            vec![AdvertisedPhone { name: "adb-ABCD1234EFGH-AbCdEf".into(), address: "192.168.1.20:37123".into() }]
+        );
+        assert!(phones[0].has_serial_number("ABCD1234EFGH"));
+        assert!(!phones[0].has_serial_number("ABCD"));
     }
 
     #[test]
