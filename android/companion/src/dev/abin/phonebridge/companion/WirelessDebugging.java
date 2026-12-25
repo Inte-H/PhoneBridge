@@ -31,15 +31,22 @@ final class WirelessDebugging {
         boolean permitted = context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
                 == PackageManager.PERMISSION_GRANTED;
         return Status.of(isWanted(), permitted,
-                isSet(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED), isSet(SETTING));
+                isSet(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED), isOn());
     }
 
     void turnOn() {
         Settings.Global.putInt(context.getContentResolver(), SETTING, 1);
     }
 
-    static Uri settingUri() {
-        return Settings.Global.getUriFor(SETTING);
+    boolean isOn() {
+        return isSet(SETTING);
+    }
+
+    static Uri[] watchedSettings() {
+        return new Uri[] {
+            Settings.Global.getUriFor(SETTING),
+            Settings.Global.getUriFor(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED),
+        };
     }
 
     private boolean isSet(String setting) {

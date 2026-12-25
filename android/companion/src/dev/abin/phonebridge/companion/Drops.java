@@ -5,17 +5,22 @@ package dev.abin.phonebridge.companion;
  * to another access point, from Android refusing to turn it on.
  */
 final class Drops {
-    /** A refusal, such as asking whether to allow a new network, comes at once. */
-    private static final long REFUSAL_MS = 2_000;
+    /** A refusal, such as asking whether to allow a new network, takes a few milliseconds. */
+    private static final long REFUSAL_MS = 500;
 
-    private long turnedOnAt = Long.MIN_VALUE / 2;
+    private boolean on;
+    private long onSince;
 
-    void turnedOn(long now) {
-        turnedOnAt = now;
-    }
-
-    /** Whether to turn it on again now that it went off. Never after a refusal: that would repeat the prompt. */
-    boolean shouldUndo(long now) {
-        return now - turnedOnAt > REFUSAL_MS;
+    /**
+     * Whether the setting, now {@code isOn}, was dropped and should be turned
+     * on again. Never after a refusal: that would repeat Android's prompt.
+     */
+    boolean changed(boolean isOn, long now) {
+        boolean dropped = on && !isOn && now - onSince > REFUSAL_MS;
+        if (isOn && !on) {
+            onSince = now;
+        }
+        on = isOn;
+        return dropped;
     }
 }

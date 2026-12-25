@@ -13,6 +13,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -62,7 +63,10 @@ public final class KeeperService extends Service {
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build();
         getSystemService(ConnectivityManager.class).registerNetworkCallback(request, wifi, handler);
-        getContentResolver().registerContentObserver(WirelessDebugging.settingUri(), false, setting);
+        drops.changed(debugging.isOn(), SystemClock.elapsedRealtime());
+        for (Uri uri : WirelessDebugging.watchedSettings()) {
+            getContentResolver().registerContentObserver(uri, false, setting);
+        }
     }
 
     @Override
@@ -93,17 +97,24 @@ public final class KeeperService extends Service {
 
     private void turnOn() {
         Status status = debugging.status();
-        blocked = status == Status.NEEDS_PERMISSION || status == Status.NEEDS_DEVELOPER_OPTIONS;
+        blocked = isBlocked(status);
         if (status == Status.READY) {
-            drops.turnedOn(SystemClock.elapsedRealtime());
             debugging.turnOn();
         }
     }
 
     private void onSettingChanged() {
-        if (debugging.status() == Status.READY && drops.shouldUndo(SystemClock.elapsedRealtime())) {
+        Status status = debugging.status();
+        boolean dropped = drops.changed(debugging.isOn(), SystemClock.elapsedRealtime());
+        if (isBlocked(status)) {
+            blocked = true;
+        } else if (status == Status.READY && (dropped || blocked)) {
             turnOnSoon();
         }
+    }
+
+    private static boolean isBlocked(Status status) {
+        return status == Status.NEEDS_PERMISSION || status == Status.NEEDS_DEVELOPER_OPTIONS;
     }
 
     private void showNotification() {

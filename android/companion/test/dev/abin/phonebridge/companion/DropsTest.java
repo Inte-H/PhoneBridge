@@ -7,11 +7,14 @@ public final class DropsTest {
 
     public static void main(String[] args) {
         Drops drops = new Drops();
-        check(drops.shouldUndo(5_000), "undoes a drop of debugging it didn't turn on itself");
-        drops.turnedOn(10_000);
-        check(!drops.shouldUndo(10_050), "leaves a refusal alone");
-        check(drops.shouldUndo(60_000), "undoes a drop after it had been on");
-        System.out.println("DropsTest: 3 passed");
+        check(!drops.changed(false, 1_000), "leaves a refusal seen only once it was over alone");
+        check(!drops.changed(true, 2_000), "has nothing to do while it is on");
+        check(!drops.changed(false, 2_010), "leaves a refusal alone, whoever turned it on");
+        drops.changed(true, 3_000);
+        drops.changed(true, 4_400);
+        check(drops.changed(false, 4_500), "undoes a drop soon after joining a network");
+        check(!drops.changed(false, 9_000), "undoes it once");
+        System.out.println("DropsTest: 5 passed");
     }
 
     private static void check(boolean ok, String what) {
