@@ -32,7 +32,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     println!("adb: {}", adb.path().display());
-    let config = SessionConfig { adb, prefs, microphone: None, speaker: None, mute_phone_mic: false };
+    let config = SessionConfig { adb: Ok(adb), paired: None, prefs, microphone: None, speaker: None, mute_phone_mic: false };
     let started = std::time::Instant::now();
     let session = Session::start(config, move |event| {
         println!("[{:>5.2}s] {event:?}", started.elapsed().as_secs_f32());

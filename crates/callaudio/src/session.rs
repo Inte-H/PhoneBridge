@@ -4,7 +4,7 @@
 //! caller and sends the microphone into the call, and closes them again when
 //! the call ends. The session thread owns the audio streams.
 
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
@@ -16,7 +16,8 @@ use serde::Serialize;
 
 use crate::adb::Adb;
 use crate::helper::HelperProcess;
-use crate::network::{self, ConnectionPrefs, Via};
+use crate::network::{self, ConnectionMode, ConnectionPrefs, Via};
+use crate::paired::{explain_refusal, explain_tls, PairedError, PairedLink, TlsLink};
 use crate::phone::{parse_call_report, CallReport, PhoneCommand};
 use crate::playout::PlayoutBuffer;
 use crate::protocol::{self, Frame};
@@ -32,7 +33,10 @@ const POLL: Duration = Duration::from_millis(100);
 const INPUT_QUEUE: usize = 64;
 
 pub struct SessionConfig {
-    pub adb: Adb,
+    /// Or why adb can't be used, which only matters when it is needed.
+    pub adb: Result<Adb, String>,
+    /// Tried first in automatic mode.
+    pub paired: Option<PairedLink>,
     pub prefs: ConnectionPrefs,
     /// Saved device ids; `None` means the system default.
     pub microphone: Option<String>,
@@ -148,15 +152,9 @@ fn run(
     commands: &mpsc::Receiver<PhoneCommand>,
     events: &Events,
 ) -> Result<(), String> {
-    events(SessionEvent::Connecting { step: "Finding the phone…".to_owned() });
-    let target = network::find_phone(&config.adb, &config.prefs)?;
-    if stop.load(Ordering::SeqCst) {
+    let Some((mut link, via, helper)) = open_link(config, stop, events)? else {
         return Ok(());
-    }
-    let via = target.via;
-    events(SessionEvent::Connecting { step: format!("Connecting over {}…", via.label()) });
-    let helper = HelperProcess::start(&config.adb, &target.serial, via.buffer_ms(), config.mute_phone_mic)?;
-    let mut link = connect(helper.port)?;
+    };
 
     let playback = Playback {
         buffer: Arc::new(Mutex::new(PlayoutBuffer::new(0, 0))),
@@ -212,7 +210,7 @@ fn run(
     if let Err(error) = protocol::write_frame(&mut link, protocol::QUIT, &[]) {
         log::debug!("logName=quitNotSent, error={error}");
     }
-    if let Err(error) = link.shutdown(Shutdown::Both) {
+    if let Err(error) = link.shutdown() {
         log::debug!("logName=linkShutdownFailed, error={error}");
     }
     // Unblocks a reader stuck handing over a notice.
@@ -222,6 +220,100 @@ fn run(
     }
     drop(helper);
     outcome
+}
+
+enum Link {
+    Adb(TcpStream),
+    Paired(TlsLink),
+}
+
+impl Link {
+    fn try_clone(&self) -> io::Result<Self> {
+        Ok(match self {
+            Self::Adb(stream) => Self::Adb(stream.try_clone()?),
+            Self::Paired(link) => Self::Paired(link.clone()),
+        })
+    }
+
+    fn shutdown(&self) -> io::Result<()> {
+        match self {
+            Self::Adb(stream) => stream.shutdown(Shutdown::Both),
+            Self::Paired(link) => link.shutdown(),
+        }
+    }
+}
+
+impl Read for Link {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Adb(stream) => stream.read(buffer),
+            Self::Paired(link) => link.read(buffer),
+        }
+    }
+}
+
+impl Write for Link {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Adb(stream) => stream.write(bytes),
+            Self::Paired(link) => link.write(bytes),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Adb(stream) => stream.flush(),
+            Self::Paired(link) => link.flush(),
+        }
+    }
+}
+
+/// Connects to the helper; `None` when stopped meanwhile.
+fn open_link(
+    config: &SessionConfig,
+    stop: &AtomicBool,
+    events: &Events,
+) -> Result<Option<(Link, Via, Option<HelperProcess>)>, String> {
+    let mut paired_error = None;
+    if let (ConnectionMode::Automatic, Some(paired)) = (config.prefs.mode, &config.paired) {
+        events(SessionEvent::Connecting { step: format!("Finding {}…", paired.phone.name) });
+        let opened = paired.serve(Via::Paired.buffer_ms(), config.mute_phone_mic).and_then(|mut link| {
+            greet(&mut link)?;
+            Ok::<_, PairedError>(link)
+        });
+        match opened {
+            Ok(link) => return Ok(Some((Link::Paired(link), Via::Paired, None))),
+            Err(error) => {
+                log::info!("logName=pairedPhoneSkipped, error={error}");
+                paired_error = Some(error);
+            }
+        }
+        if stop.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+    }
+    open_adb_link(config, stop, events).map_err(|error| match paired_error {
+        Some(paired) => paired.with_adb(config.adb.is_ok().then_some(error)),
+        None => error,
+    })
+}
+
+fn open_adb_link(
+    config: &SessionConfig,
+    stop: &AtomicBool,
+    events: &Events,
+) -> Result<Option<(Link, Via, Option<HelperProcess>)>, String> {
+    let adb = config.adb.as_ref().map_err(Clone::clone)?;
+    events(SessionEvent::Connecting { step: "Finding the phone…".to_owned() });
+    let target = network::find_phone(adb, &config.prefs)?;
+    if stop.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let via = target.via;
+    events(SessionEvent::Connecting { step: format!("Connecting over {}…", via.label()) });
+    let helper = HelperProcess::start(adb, &target.serial, via.buffer_ms(), config.mute_phone_mic)?;
+    let link = connect(helper.port)?;
+    Ok(Some((Link::Adb(link), via, Some(helper))))
 }
 
 /// Writes the call commands waiting for the phone; one it couldn't take is
@@ -249,15 +341,22 @@ fn connect(port: u16) -> Result<TcpStream, String> {
         |result: std::io::Result<()>| result.map_err(|error| format!("Couldn't set up the audio link: {error}"));
     configure(link.set_nodelay(true))?;
     configure(link.set_read_timeout(Some(HELLO_TIMEOUT)))?;
-    match protocol::read_frame(&mut link) {
-        Ok(Some(Frame::Hello(hello))) => protocol::check_hello(&hello)?,
-        Ok(Some(other)) => return Err(format!("The phone helper sent {other:?} before its greeting.")),
-        Ok(None) => return Err("The phone helper closed the connection.".to_owned()),
-        Err(error) => return Err(format!("The phone helper didn't answer: {error}")),
-    }
+    greet(&mut link)?;
     configure(link.set_read_timeout(None))?;
     configure(link.set_write_timeout(Some(WRITE_TIMEOUT)))?;
     Ok(link)
+}
+
+fn greet(link: &mut impl Read) -> Result<(), String> {
+    match protocol::read_frame(link) {
+        Ok(Some(Frame::Hello(hello))) => protocol::check_hello(&hello),
+        Ok(Some(Frame::Error(reason))) => Err(explain_refusal(&reason)),
+        Ok(Some(other)) => Err(format!("The phone helper sent {other:?} before its greeting.")),
+        Ok(None) => Err("The phone helper closed the connection.".to_owned()),
+        Err(error) => {
+            Err(explain_tls(&error).unwrap_or_else(|| format!("The phone helper didn't answer: {error}")))
+        }
+    }
 }
 
 /// The Mac's speaker and microphone while a call is live.
@@ -355,7 +454,7 @@ impl Drop for LiveAudio {
 }
 
 fn spawn_reader(
-    mut link: TcpStream,
+    mut link: Link,
     playback: &Playback,
     inputs: SyncSender<Input>,
     events: Events,
@@ -375,7 +474,7 @@ fn spawn_reader(
 }
 
 fn read_phone(
-    link: &mut TcpStream,
+    link: &mut Link,
     buffer: &Mutex<PlayoutBuffer>,
     rate: &AtomicU32,
     inputs: &SyncSender<Input>,
@@ -460,6 +559,7 @@ fn explain_phone_status(status: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::paired::PairedPhone;
     use super::*;
 
     #[test]
@@ -570,6 +670,25 @@ mod tests {
         (session, pending)
     }
 
+    #[test]
+    fn a_paired_phone_needs_no_adb_but_only_automatic_uses_it() {
+        let phone = PairedPhone { name: "Test phone".into(), fingerprint: "A".repeat(52) };
+        let paired = PairedLink { phone, key_file: "/nonexistent/phonebridge/key.pem".into() };
+        let fails = |mode| {
+            let config = SessionConfig {
+                adb: Err("no adb".into()),
+                paired: Some(paired.clone()),
+                prefs: ConnectionPrefs { mode, ..ConnectionPrefs::default() },
+                microphone: None,
+                speaker: None,
+                mute_phone_mic: false,
+            };
+            open_link(&config, &AtomicBool::new(false), &collecting_events().0).err().unwrap()
+        };
+        assert!(fails(ConnectionMode::Automatic).contains("this Mac's key"), "the paired phone's problem is shown");
+        assert_eq!(fails(ConnectionMode::Usb), "no adb");
+    }
+
     fn collecting_events() -> (Events, Arc<Mutex<Vec<SessionEvent>>>) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
@@ -600,7 +719,10 @@ mod tests {
         while let Some(frame) = protocol::read_frame(&mut reader).unwrap() {
             frames.push(frame);
         }
-        assert_eq!(frames, vec![Frame::Other(protocol::COMMAND), Frame::Other(protocol::COMMAND)]);
+        assert_eq!(frames, vec![
+            Frame::Other(protocol::COMMAND, b"dial +919812345678".to_vec()),
+            Frame::Other(protocol::COMMAND, b"answer".to_vec()),
+        ]);
         let text = String::from_utf8_lossy(&written);
         assert!(text.contains("dial +919812345678") && text.contains("answer"));
         assert!(!text.contains("12; end"), "an undialable number never reaches the phone");
@@ -662,7 +784,7 @@ mod tests {
         };
         let (inputs, received) = mpsc::sync_channel(8);
         let (events, seen_events) = collecting_events();
-        let reader = spawn_reader(link, &playback, inputs, events, Arc::new(AtomicBool::new(false))).unwrap();
+        let reader = spawn_reader(Link::Adb(link), &playback, inputs, events, Arc::new(AtomicBool::new(false))).unwrap();
         phone.join().unwrap();
         let mut seen = Vec::new();
         while let Ok(input) = received.recv_timeout(Duration::from_secs(2)) {

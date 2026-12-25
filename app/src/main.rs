@@ -73,6 +73,8 @@ fn main() {
             commands::preview_ringtone,
             commands::set_up_wireless,
             commands::check_phone,
+            commands::pair_phone,
+            commands::forget_paired_phone,
             commands::restart_adb,
         ])
         .setup(|app| {

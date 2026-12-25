@@ -24,7 +24,7 @@ const CONNECTION_LABELS = {
 };
 const CONNECTION_HELP = {
   automatic:
-    "Uses the USB cable when it's plugged in, otherwise Tailscale, which works on any network including the phone's hotspot, then the hotspot or your Wi-Fi. On the same Wi-Fi it also finds a paired phone that has Wireless debugging on. It checks each connection first and reconnects by itself if call audio drops.",
+    "Connects to a phone paired without adb first. Otherwise uses the USB cable when it's plugged in, otherwise Tailscale, which works on any network including the phone's hotspot, then the hotspot or your Wi-Fi. On the same Wi-Fi it also finds a paired phone that has Wireless debugging on. It checks each connection first and reconnects by itself if call audio drops.",
   usb: "Plug the phone in and allow USB debugging. Most reliable, and it keeps the phone charged.",
   wifi:
     "Phone and Mac on the same network. Plug in the cable once and press Set up wireless (again after the phone restarts). Some routers keep devices apart; use the hotspot or Tailscale then.",
@@ -712,7 +712,11 @@ function renderAudioSettings() {
   $("adb-status").textContent = adbPath
     ? `Works with Android 13 or later, with USB debugging on. adb: ${adbPath}`
     : "adb isn't installed on this Mac. Install it with: brew install android-platform-tools";
-  for (const id of ["set-up-wireless", "check-phone", "restart-adb"]) $(id).disabled = !adbPath;
+  for (const id of ["set-up-wireless", "restart-adb"]) $(id).disabled = !adbPath;
+  $("check-phone").disabled = !adbPath && !settings.pairedPhone;
+  for (const id of ["pairing-field", "pair-phone"]) $(id).classList.toggle("hidden", Boolean(settings.pairedPhone));
+  for (const id of ["paired-phone", "forget-phone"]) $(id).classList.toggle("hidden", !settings.pairedPhone);
+  $("paired-phone").textContent = settings.pairedPhone ? `Paired without adb: ${settings.pairedPhone}` : "";
 }
 
 function chosenAudioSettings() {
@@ -742,13 +746,13 @@ async function saveAudioSettings() {
 }
 
 /** Runs a call-audio action and shows its answer under the buttons. */
-async function runAudioAction(command, button) {
+async function runAudioAction(command, button, args = {}) {
   const result = $("audio-result");
   button.disabled = true;
   result.classList.remove("hidden", "problem");
   result.textContent = "Working…";
   try {
-    result.textContent = await invoke(command);
+    result.textContent = await invoke(command, args);
   } catch (error) {
     console.error(`${command} failed`, error);
     result.textContent = String(error);
@@ -756,7 +760,7 @@ async function runAudioAction(command, button) {
   } finally {
     button.disabled = false;
   }
-  if (command === "set_up_wireless") await loadAudioOptions();
+  if (["set_up_wireless", "pair_phone", "forget_paired_phone"].includes(command)) await loadAudioOptions();
 }
 
 async function copyLog() {
@@ -852,6 +856,18 @@ function wireEvents() {
   }
   $("preview-ringtone").addEventListener("click", () => run("preview_ringtone"));
   $("set-up-wireless").addEventListener("click", (event) => runAudioAction("set_up_wireless", event.currentTarget));
+  const pairPhone = async () => {
+    await runAudioAction("pair_phone", $("pair-phone"), { code: $("pairing-code").value });
+    if (audioOptions?.settings.pairedPhone) $("pairing-code").value = "";
+  };
+  $("pair-phone").addEventListener("click", pairPhone);
+  $("pairing-code").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    // Enter would otherwise press the dialog's first button.
+    event.preventDefault();
+    pairPhone();
+  });
+  $("forget-phone").addEventListener("click", (event) => runAudioAction("forget_paired_phone", event.currentTarget));
   $("check-phone").addEventListener("click", (event) => runAudioAction("check_phone", event.currentTarget));
   $("restart-adb").addEventListener("click", (event) => runAudioAction("restart_adb", event.currentTarget));
   $("phone-select").addEventListener("change", (event) => {

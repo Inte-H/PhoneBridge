@@ -1,7 +1,7 @@
 //! What the window can ask for. Each command runs on the main thread, where
 //! the phone service lives.
 
-use callaudio::SoundDevice;
+use callaudio::{SoundDevice, Via};
 use hfp::PhoneInfo;
 use phonebook::Contact;
 use serde::Serialize;
@@ -211,12 +211,20 @@ pub async fn add_contact(contact: NewContact) -> Result<String, String> {
 /// Finds the phone the chosen way and asks it whether call audio can work.
 #[tauri::command]
 pub async fn check_phone() -> Result<String, String> {
-    let prefs = call(|service| service.connection_prefs()).await?;
+    let (paired, prefs) = call(|service| (service.paired_link(), service.connection_prefs())).await?;
     blocking(move || {
-        let adb = audio::locate_adb()?;
-        let target = callaudio::find_phone(&adb, &prefs)?;
-        let support = callaudio::check_support(&adb, &target.serial)?;
-        let found = format!("{} (Android {}) over {}", support.model, support.android, target.via.label());
+        // As a session would: the paired phone first, then the ways that need adb.
+        let over_adb = || {
+            let adb = audio::locate_adb()?;
+            let target = callaudio::find_phone(&adb, &prefs)?;
+            Ok((callaudio::check_support(&adb, &target.serial)?, target.via))
+        };
+        let (support, via) = match paired.map(|link| link.check_support()) {
+            Some(Ok(support)) => (support, Via::Paired),
+            Some(Err(problem)) => over_adb().map_err(|error| problem.with_adb(audio::locate_adb().ok().map(|_| error)))?,
+            None => over_adb()?,
+        };
+        let found = format!("{} (Android {}) over {}", support.model, support.android, via.label());
         Ok(if support.call_audio {
             format!("{found}: call audio works with this phone.")
         } else {
@@ -224,6 +232,21 @@ pub async fn check_phone() -> Result<String, String> {
         })
     })
     .await
+}
+
+#[tauri::command]
+pub async fn pair_phone(code: String) -> Result<String, String> {
+    let key_file = call(|service| service.link_key_file()).await?;
+    let phone = blocking(move || callaudio::pair_phone(&key_file, &code, "PhoneBridge on a Mac")).await?;
+    let name = phone.name.clone();
+    call(move |service| service.set_paired_phone(Some(phone))).await??;
+    Ok(format!("Paired with {name}. Automatic now connects to it without adb on the same Wi-Fi."))
+}
+
+#[tauri::command]
+pub async fn forget_paired_phone() -> Result<String, String> {
+    call(|service| service.set_paired_phone(None)).await??;
+    Ok("Forgotten here. To stop this Mac on the phone too, remove it in PhoneBridge Companion.".to_owned())
 }
 
 /// Restarts adb from PhoneBridge so it gets PhoneBridge's Local Network permission.

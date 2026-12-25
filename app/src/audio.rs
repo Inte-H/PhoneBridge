@@ -1,9 +1,13 @@
-//! Runs call audio over adb (crates/callaudio): started for calls the phone
+//! Runs call audio (crates/callaudio): started for calls the phone
 //! reports over Bluetooth, or by hand from the window.
 
 use std::time::Duration;
 
-use callaudio::{Adb, ConnectionMode, ConnectionPrefs, PhoneCommand, Session, SessionConfig, SessionEvent};
+use std::path::Path;
+
+use callaudio::{
+    Adb, ConnectionMode, ConnectionPrefs, PairedLink, PhoneCommand, Session, SessionConfig, SessionEvent,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::store::Settings;
@@ -22,6 +26,9 @@ pub struct AudioSettings {
     /// Found by wireless set-up; shown in the window but not edited there.
     #[serde(default)]
     pub wifi_address: Option<String>,
+    /// The phone paired for connecting without adb; not edited there either.
+    #[serde(default)]
+    pub paired_phone: Option<String>,
     pub microphone: Option<String>,
     pub speaker: Option<String>,
     pub mute_phone_mic: bool,
@@ -47,6 +54,7 @@ impl AudioSettings {
             connection_mode: settings.connection_mode,
             custom_address: settings.custom_address.clone(),
             wifi_address: settings.wifi_address.clone(),
+            paired_phone: settings.paired_phone.as_ref().map(|phone| phone.name.clone()),
             microphone: settings.microphone.clone(),
             speaker: settings.speaker.clone(),
             mute_phone_mic: settings.mute_phone_mic,
@@ -136,6 +144,12 @@ pub fn connection_prefs(settings: &Settings) -> ConnectionPrefs {
         wifi_address: settings.wifi_address.clone(),
         custom_address: settings.custom_address.clone(),
     }
+}
+
+pub fn paired_link(settings: &Settings, key_file: &Path) -> Option<PairedLink> {
+    let phone = settings.paired_phone.clone()?;
+    (settings.connection_mode == ConnectionMode::Automatic)
+        .then(|| PairedLink { phone, key_file: key_file.to_owned() })
 }
 
 /// A line for the window's log, and whether it is a problem.
@@ -265,15 +279,19 @@ impl CallAudio {
     pub fn start(
         &mut self,
         settings: &Settings,
+        key_file: &Path,
         by_call: bool,
         on_event: impl Fn(u64, SessionEvent) + Send + Sync + 'static,
     ) -> Result<(), String> {
         if self.session.is_some() {
             return Ok(());
         }
-        let adb = locate_adb().inspect_err(|message| {
+        let adb = locate_adb();
+        let paired = paired_link(settings, key_file);
+        if let (Err(message), None) = (&adb, &paired) {
             self.state = AudioState::Failed { message: message.clone() };
-        })?;
+            return Err(message.clone());
+        }
         self.generation += 1;
         let generation = self.generation;
         self.state = AudioState::Connecting { step: "Starting call audio…".to_owned() };
@@ -281,6 +299,7 @@ impl CallAudio {
         self.started_by_call = by_call;
         let config = SessionConfig {
             adb,
+            paired,
             prefs: connection_prefs(settings),
             microphone: settings.microphone.clone(),
             speaker: settings.speaker.clone(),

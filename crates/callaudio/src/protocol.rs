@@ -13,6 +13,7 @@ pub const HELLO: u8 = b'H';
 pub const DOWNLINK: u8 = b'D';
 pub const UPLINK: u8 = b'U';
 pub const ERROR: u8 = b'E';
+/// Phone to Mac: progress. Mac to phone: asks for one, to see that the phone is still there.
 pub const STATUS: u8 = b'S';
 /// Phone to Mac: `1` when a call's audio goes live, `0` when it ends.
 pub const CALL: u8 = b'C';
@@ -35,15 +36,18 @@ pub enum Frame {
     Phone(String),
     Error(String),
     Status(String),
-    Other(u8),
+    Other(u8, Vec<u8>),
 }
 
 pub fn write_frame(out: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
     let length = u16::try_from(payload.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "frame payload too long"))?;
     let [low, high] = length.to_le_bytes();
-    out.write_all(&[kind, low, high])?;
-    out.write_all(payload)?;
+    // In one write, so that two threads' frames can't mix on a shared link.
+    let mut frame = Vec::with_capacity(payload.len() + 3);
+    frame.extend_from_slice(&[kind, low, high]);
+    frame.extend_from_slice(payload);
+    out.write_all(&frame)?;
     out.flush()
 }
 
@@ -66,7 +70,7 @@ pub fn read_frame(input: &mut impl Read) -> io::Result<Option<Frame>> {
         PHONE => Frame::Phone(text()),
         ERROR => Frame::Error(text()),
         STATUS => Frame::Status(text()),
-        other => Frame::Other(other),
+        other => Frame::Other(other, payload),
     }))
 }
 

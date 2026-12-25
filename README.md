@@ -117,7 +117,7 @@ That's enough to control calls; the conversation itself stays on the phone.
 
 | Option | Use it when | Good to know |
 |---|---|---|
-| **Automatic** | You want PhoneBridge to choose | Uses the cable when it's plugged in, otherwise Tailscale, then the phone's hotspot or a saved Wi-Fi address, then a phone on the same network with **Wireless debugging** on (Android 11 or later, [paired once](#pairing-over-wi-fi) with this Mac). It checks each connection before using it, prefers a direct route over a relayed one, and reconnects by itself if call audio drops. |
+| **Automatic** | You want PhoneBridge to choose | Tries a [phone paired without adb](#rooted-phones-without-adb) first. Otherwise uses the cable when it's plugged in, otherwise Tailscale, then the phone's hotspot or a saved Wi-Fi address, then a phone on the same network with **Wireless debugging** on (Android 11 or later, [paired once](#pairing-over-wi-fi) with this Mac). It checks each connection before using it, prefers a direct route over a relayed one, and reconnects by itself if call audio drops. |
 | **USB cable** | You're at your desk | Most reliable, lowest delay, and it charges the phone. |
 | **Same Wi-Fi network** | The phone and Mac share a network | Press **Set up wireless** once with the cable plugged in, and again whenever the phone restarts. Some routers keep devices apart ("AP" or "client isolation"); use the hotspot or Tailscale there. |
 | **The phone's hotspot** | You have no shared Wi-Fi | Join the phone's hotspot from the Mac's Wi-Fi menu. A Mac on wired internet keeps using it. Set up wireless with the cable after each phone restart. |
@@ -260,6 +260,26 @@ Open the app and switch it on. On each new network, Android asks once whether
 to allow Wireless debugging there; choose **Always allow** on networks you trust.
 To turn Wireless debugging off while on Wi-Fi, switch the app off first.
 
+### Rooted phones: without adb
+
+On a rooted phone the companion app can carry call audio with USB and Wireless
+debugging off, and with Samsung's Auto Blocker on, which blocks both. It runs
+the same helper as the shell user through `su`, and accepts Macs on the same
+Wi-Fi only.
+
+1. Install the companion app and allow it in your root manager (KernelSU,
+   Magisk). The `pm grant` above isn't needed for this.
+2. In the app, switch on **Connect without adb** and tap **Pair a Mac**.
+3. Within three minutes, type the code in PhoneBridge under **Settings › Call
+   audio on this Mac** and press **Pair without adb**. **Automatic** then tries
+   this phone first, and works without adb installed.
+
+The connection uses TLS 1.3 with a certificate on each side. The code holds the
+start of the phone's certificate fingerprint and a one-time secret, so the Mac
+recognises the phone before it sends the secret; afterwards each side accepts
+only the other's certificate. Remove a Mac in the companion app to lock it out.
+Adding contacts from the Mac still needs adb.
+
 ### Checking a phone without the app
 
 ```sh
@@ -281,9 +301,9 @@ cargo run -p phonebook --example pull
 | `ui/` | The window (HTML, CSS, JavaScript) |
 | `crates/hfp/` | Bluetooth Hands-Free Profile, hands-free role, for macOS (IOBluetooth through objc2) |
 | `crates/phonebook/` | Bluetooth Phone Book Access Profile: downloads the phone's contacts and matches numbers to names |
-| `crates/callaudio/` | adb, finding the phone, call-audio sessions, resampling and buffering |
+| `crates/callaudio/` | adb, the paired connection without it (`paired.rs`), finding the phone, call-audio sessions, resampling and buffering |
 | `android/helper/` | The phone-side helper, run with `app_process` |
-| `android/companion/` | The optional app that keeps Wireless debugging on while on Wi-Fi |
+| `android/companion/` | The optional app that keeps Wireless debugging on while on Wi-Fi, or connects paired Macs on a rooted phone |
 | `scripts/` | Icon and helper build scripts |
 
 ### Shipping your own builds

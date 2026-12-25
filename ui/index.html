@@ -198,7 +198,7 @@
         <label class="field">
           <span>Reach the phone with</span>
           <select id="connection-mode">
-            <option value="automatic">Automatic: cable, then wireless</option>
+            <option value="automatic">Automatic: paired phone, cable, then wireless</option>
             <option value="usb">USB cable</option>
             <option value="wifi">Same Wi-Fi network</option>
             <option value="hotspot">The phone's hotspot</option>
@@ -215,6 +215,15 @@
           <button type="button" id="set-up-wireless" class="small-pill" title="Needs the USB cable once">Set up wireless</button>
           <button type="button" id="check-phone" class="small-pill">Check phone</button>
           <button type="button" id="restart-adb" class="small-pill subtle" title="Restart adb from PhoneBridge">Restart adb</button>
+        </div>
+        <label class="field" id="pairing-field">
+          <span>Pairing code from PhoneBridge Companion (rooted phones)</span>
+          <input id="pairing-code" type="text" placeholder="ABCD-EFGH-…" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="60" />
+        </label>
+        <p class="fine hidden" id="paired-phone"></p>
+        <div class="button-row">
+          <button type="button" id="pair-phone" class="small-pill">Pair without adb</button>
+          <button type="button" id="forget-phone" class="small-pill subtle">Forget paired phone</button>
         </div>
         <p class="fine result hidden" id="audio-result"></p>
         <label class="field"><span>Microphone</span><select id="microphone"></select></label>

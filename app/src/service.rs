@@ -321,6 +321,30 @@ impl PhoneService {
         audio::connection_prefs(&self.settings)
     }
 
+    pub fn paired_link(&self) -> Option<callaudio::PairedLink> {
+        audio::paired_link(&self.settings, &self.store.link_key_file())
+    }
+
+    pub fn link_key_file(&self) -> std::path::PathBuf {
+        self.store.link_key_file()
+    }
+
+    pub fn set_paired_phone(&mut self, phone: Option<callaudio::PairedPhone>) -> Result<(), String> {
+        self.settings.paired_phone = phone;
+        self.save_settings()?;
+        // A live call keeps the connection it has.
+        if self.call_audio.is_running() && !self.call_audio.is_live() {
+            let follows_call = self.call_audio.follows_call();
+            self.call_audio.stop();
+            if let Err(message) = self.start_call_audio_session(follows_call) {
+                log::info!("logName=noRouteAfterPairingChange, message={message:?}");
+            }
+        }
+        self.follow_link_for_remote_calls();
+        self.emit_state();
+        Ok(())
+    }
+
     pub fn save_audio_settings(&mut self, chosen: AudioSettings) -> Result<(), String> {
         let chosen = chosen.validated()?;
         let reconnect = self.call_audio.is_running() && chosen.differs_for_session(&self.settings);
@@ -425,7 +449,7 @@ impl PhoneService {
     }
 
     fn start_call_audio_session(&mut self, follows_call: bool) -> Result<(), String> {
-        let started = self.call_audio.start(&self.settings, follows_call, |generation, event| {
+        let started = self.call_audio.start(&self.settings, &self.store.link_key_file(), follows_call, |generation, event| {
             main_thread::post(move |service| service.on_audio_event(generation, event));
         });
         self.emit_state();

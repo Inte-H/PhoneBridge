@@ -55,6 +55,8 @@ pub enum Via {
     /// Tailscale, through one of its relay servers: works anywhere, with more delay.
     TailscaleRelay,
     Address,
+    /// Straight to a paired phone's companion app, without adb.
+    Paired,
 }
 
 impl Via {
@@ -67,6 +69,7 @@ impl Via {
             Self::TailscaleLocal => "Tailscale (same network)",
             Self::TailscaleRelay => "Tailscale (relayed)",
             Self::Address => "a custom address",
+            Self::Paired => "Wi-Fi (paired, without adb)",
         }
     }
 
@@ -74,7 +77,7 @@ impl Via {
     pub fn buffer_ms(self) -> u32 {
         match self {
             Self::Usb => 60,
-            Self::Wifi | Self::Hotspot | Self::Address | Self::TailscaleLocal => 100,
+            Self::Wifi | Self::Hotspot | Self::Address | Self::TailscaleLocal | Self::Paired => 100,
             Self::Tailscale | Self::TailscaleRelay => 150,
         }
     }

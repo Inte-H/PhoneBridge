@@ -1,13 +1,17 @@
 [package]
 name = "callaudio"
-description = "Carries a phone's cellular call audio to and from the Mac over adb (USB, Wi-Fi, hotspot or VPN)."
+description = "Carries a phone's cellular call audio to and from the Mac, over adb (USB, Wi-Fi, hotspot or VPN) or directly from a paired, rooted phone."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
 [dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 cpal = "=0.18.2"
+libc = "0.2"
 log = "=0.4.34"
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 serde.workspace = true
 serde_json.workspace = true

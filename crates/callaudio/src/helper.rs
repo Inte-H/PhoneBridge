@@ -171,7 +171,7 @@ fn socket_name() -> String {
     format!("phonebridge-{}-{nanos}", std::process::id())
 }
 
-fn parse_info(output: &str) -> Result<PhoneSupport, String> {
+pub(crate) fn parse_info(output: &str) -> Result<PhoneSupport, String> {
     let value = |key: &str| {
         output
             .lines()

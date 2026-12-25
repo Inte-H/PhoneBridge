@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use callaudio::ConnectionMode;
+use callaudio::{ConnectionMode, PairedPhone};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +29,8 @@ pub struct Settings {
     pub connection_mode: ConnectionMode,
     /// `ip:port` saved when wireless was set up over the cable.
     pub wifi_address: Option<String>,
+    /// A rooted phone reached without adb, through its companion app.
+    pub paired_phone: Option<PairedPhone>,
     /// A phone address the user typed.
     pub custom_address: Option<String>,
     /// Mac input device id for call audio; `None` means the system default.
@@ -56,6 +58,7 @@ impl Default for Settings {
             call_audio: true,
             connection_mode: ConnectionMode::Automatic,
             wifi_address: None,
+            paired_phone: None,
             custom_address: None,
             microphone: None,
             speaker: None,
@@ -75,6 +78,11 @@ pub struct Store {
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
         Self { dir }
+    }
+
+    /// This Mac's private key for paired phones.
+    pub fn link_key_file(&self) -> PathBuf {
+        self.dir.join("link-key.pem")
     }
 
     pub fn load_settings(&self) -> io::Result<Settings> {
@@ -184,6 +192,7 @@ mod tests {
             auto_connect: false,
             connection_mode: ConnectionMode::Tailscale,
             custom_address: Some("192.0.2.10:5555".into()),
+            paired_phone: Some(PairedPhone { name: "SM-S948N".into(), fingerprint: "ABCD".into() }),
             ..Settings::default()
         };
         store.save_settings(&settings).unwrap();
@@ -213,6 +222,7 @@ mod tests {
         assert_eq!(settings.ringer_device, None);
         assert!(settings.remote_calls);
         assert_eq!(settings.connection_mode, ConnectionMode::Automatic);
+        assert_eq!(settings.paired_phone, None);
         fs::remove_dir_all(&store.dir).unwrap();
     }
 
