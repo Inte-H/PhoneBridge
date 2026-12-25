@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+/// The mDNS service of phones with Android's wireless debugging on. Also part
+/// of the serial adb gives the ones it connects to by itself.
+pub const WIRELESS_DEBUGGING_SERVICE: &str = "_adb-tls-connect._tcp";
 const QUICK: Duration = Duration::from_secs(8);
 const CONNECT: Duration = Duration::from_secs(12);
 const TRANSFER: Duration = Duration::from_secs(30);
@@ -331,7 +334,7 @@ pub fn shell_quote(text: &str) -> String {
 pub fn parse_mdns(output: &str) -> Vec<AdvertisedPhone> {
     output
         .lines()
-        .filter(|line| line.contains("_adb-tls-connect._tcp"))
+        .filter(|line| line.contains(WIRELESS_DEBUGGING_SERVICE))
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             let name = fields.next()?.to_owned();

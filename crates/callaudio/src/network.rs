@@ -10,13 +10,14 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::adb::{Adb, AdbDevice, AdvertisedPhone, ConnectFailure};
+use crate::adb::{Adb, AdbDevice, AdvertisedPhone, ConnectFailure, WIRELESS_DEBUGGING_SERVICE};
 
 /// The port `adb tcpip` makes the phone listen on.
 pub const ADB_PORT: u16 = 5555;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// A freshly started adb server takes up to about three seconds to list a phone.
 const DISCOVERY_WAIT: Duration = Duration::from_millis(3500);
+const NOTHING_ANSWERED: &str = "nothing answered at";
 const AUTHORIZE_WAIT: Duration = Duration::from_secs(4);
 const TAILSCALE_CLIS: [&str; 3] = [
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
@@ -252,14 +253,9 @@ fn advertised_directly(adb: &Adb, devices: &[AdbDevice], relayed: &Target) -> Op
     if phones.is_empty() {
         return None;
     }
-    let number = serial_number(adb, relayed)?;
-    let phone = phones.iter().find(|phone| phone.has_serial_number(&number))?;
+    let number = adb.shell(&relayed.serial, "getprop ro.serialno").ok()?;
+    let phone = phones.iter().find(|phone| phone.has_serial_number(number.trim()))?;
     connect_checked(adb, devices, &phone.address, Via::Wifi).ok()
-}
-
-fn serial_number(adb: &Adb, target: &Target) -> Option<String> {
-    let number = adb.shell(&target.serial, "getprop ro.serialno").ok()?.trim().to_owned();
-    (!number.is_empty()).then_some(number)
 }
 
 fn lookup(adb: &Adb) -> Vec<AdvertisedPhone> {
@@ -321,18 +317,19 @@ fn wireless(adb: &Adb, devices: &[AdbDevice], candidates: Vec<(String, Via)>) ->
     let mut last_error = None;
     let mut router_error = None;
     for (address, via) in candidates {
+        // adb connects to every paired device it discovers; with a relay in
+        // hand, `advertised_directly` picks the right one.
+        if relayed.is_some() && address.contains(WIRELESS_DEBUGGING_SERVICE) {
+            continue;
+        }
         match connect_checked(adb, devices, &address, via) {
             // Kept in case nothing direct answers: relays work anywhere, but add delay.
             Ok(target) if target.via == Via::TailscaleRelay => {
                 relayed.get_or_insert(target);
             }
-            Ok(target) => match &relayed {
-                // adb also lists other devices paired with this Mac.
-                Some(relay) if serial_number(adb, relay) != serial_number(adb, &target) => {}
-                _ => return Ok(target),
-            },
+            Ok(target) => return Ok(target),
             // On most networks the router isn't the phone, so this explains nothing.
-            Err(error) if via == Via::Hotspot => router_error = Some(error),
+            Err(error) if via == Via::Hotspot && error.starts_with(NOTHING_ANSWERED) => router_error = Some(error),
             Err(error) => last_error = Some(error),
         }
     }
@@ -394,7 +391,7 @@ fn connect_checked(adb: &Adb, devices: &[AdbDevice], address: &str, via: Via) ->
             }
         }
         if !answers(address) {
-            return Err(format!("nothing answered at {address}"));
+            return Err(format!("{NOTHING_ANSWERED} {address}"));
         }
         reach(adb, address, via)?
     };
@@ -763,6 +760,16 @@ mod tests {
         assert_eq!(wireless(&adb, std::slice::from_ref(&listed), candidates).map(|t| t.via), Ok(Via::TailscaleRelay));
         let alone = wireless(&adb, &[listed], vec![(tablet.clone(), Via::Wifi)]);
         assert_eq!(alone, Ok(Target { serial: tablet, via: Via::Wifi }));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn automatic_prefers_a_direct_usual_route_to_a_relay() {
+        let (_relay, relay) = listening();
+        let (_phone, saved) = listening();
+        let (adb, dir) = advertising_adb("saved", None);
+        let candidates = vec![(relay, Via::TailscaleRelay), (saved.clone(), Via::Wifi)];
+        assert_eq!(wireless(&adb, &[], candidates), Ok(Target { serial: saved, via: Via::Wifi }));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
