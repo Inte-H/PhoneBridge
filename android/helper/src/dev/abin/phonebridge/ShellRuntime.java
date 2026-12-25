@@ -40,6 +40,7 @@ final class ShellRuntime {
         Object activityThread = constructor.newInstance();
         setField(activityThreadClass, null, "sCurrentActivityThread", activityThread);
         setField(activityThreadClass, activityThread, "mSystemThread", true);
+        fillConfigurationController(activityThreadClass, activityThread);
         bindShellPackage(activityThreadClass, activityThread);
         initializeMainlineModules(activityThreadClass);
 
@@ -50,6 +51,22 @@ final class ShellRuntime {
         setField(ContextWrapper.class, application, "mBase", context);
         setField(activityThreadClass, activityThread, "mInitialApplication", application);
         return context;
+    }
+
+    /**
+     * Samsung's display code reads the current ActivityThread's configuration
+     * while the system context is being created, and fails when there is none.
+     */
+    private static void fillConfigurationController(Class<?> activityThreadClass, Object activityThread) {
+        try {
+            Constructor<?> constructor = Class.forName("android.app.ConfigurationController")
+                    .getDeclaredConstructor(Class.forName("android.app.ActivityThreadInternal"));
+            constructor.setAccessible(true);
+            setField(activityThreadClass, activityThread, "mConfigurationController",
+                    constructor.newInstance(activityThread));
+        } catch (Exception unavailable) {
+            System.out.println("NOTE configuration not set up: " + unavailable);
+        }
     }
 
     /**
