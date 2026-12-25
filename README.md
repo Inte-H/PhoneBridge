@@ -243,6 +243,23 @@ code, run `scripts/build-android-helper.sh`. It needs JDK 17 or later and the
 Android SDK's platform and build-tools; set `JAVA_HOME` and `ANDROID_HOME` if
 the script can't find them.
 
+### The companion app (optional)
+
+Android turns **Wireless debugging** off when the phone restarts or leaves the
+Wi-Fi network. The app in `android/companion/` turns it back on each time the
+phone joins Wi-Fi (Android 11 or later, no root). Build it with
+`scripts/build-android-companion.sh`, which needs the same tools as the helper.
+Then, with the phone connected to adb:
+
+```sh
+adb install android/companion/build/phonebridge-companion.apk
+adb shell pm grant dev.abin.phonebridge.companion android.permission.WRITE_SECURE_SETTINGS
+```
+
+Open the app and switch it on. On each new network, Android asks once whether
+to allow Wireless debugging there; choose **Always allow** on networks you trust.
+To turn Wireless debugging off while on Wi-Fi, switch the app off first.
+
 ### Checking a phone without the app
 
 ```sh
@@ -266,6 +283,7 @@ cargo run -p phonebook --example pull
 | `crates/phonebook/` | Bluetooth Phone Book Access Profile: downloads the phone's contacts and matches numbers to names |
 | `crates/callaudio/` | adb, finding the phone, call-audio sessions, resampling and buffering |
 | `android/helper/` | The phone-side helper, run with `app_process` |
+| `android/companion/` | The optional app that keeps Wireless debugging on while on Wi-Fi |
 | `scripts/` | Icon and helper build scripts |
 
 ### Shipping your own builds
