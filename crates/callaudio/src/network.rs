@@ -224,19 +224,24 @@ fn wifi(adb: &Adb, devices: &[AdbDevice], saved: Option<&str>) -> Result<Target,
 /// error is `None` when no phone advertises it.
 fn advertised(adb: &Adb, devices: &[AdbDevice]) -> Result<Target, Option<String>> {
     let deadline = Instant::now() + DISCOVERY_WAIT;
-    let mut phones = lookup(adb);
-    while phones.is_empty() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(250));
-        phones = lookup(adb);
-    }
+    let mut tried = Vec::new();
     let mut last_error = None;
-    for phone in phones {
-        match connect_checked(adb, devices, &phone.address, Via::Wifi) {
-            Ok(target) => return Ok(target),
-            Err(error) => last_error = Some(error),
+    loop {
+        for phone in lookup(adb) {
+            if tried.contains(&phone.address) {
+                continue;
+            }
+            match connect_checked(adb, devices, &phone.address, Via::Wifi) {
+                Ok(target) => return Ok(target),
+                Err(error) => last_error = Some(error),
+            }
+            tried.push(phone.address);
         }
+        if Instant::now() >= deadline {
+            return Err(last_error);
+        }
+        thread::sleep(Duration::from_millis(250));
     }
-    Err(last_error)
 }
 
 /// The phone behind `relayed`, reached directly because it advertises itself
@@ -247,9 +252,14 @@ fn advertised_directly(adb: &Adb, devices: &[AdbDevice], relayed: &Target) -> Op
     if phones.is_empty() {
         return None;
     }
-    let serial_number = adb.shell(&relayed.serial, "getprop ro.serialno").ok()?;
-    let phone = phones.iter().find(|phone| phone.has_serial_number(serial_number.trim()))?;
+    let number = serial_number(adb, relayed)?;
+    let phone = phones.iter().find(|phone| phone.has_serial_number(&number))?;
     connect_checked(adb, devices, &phone.address, Via::Wifi).ok()
+}
+
+fn serial_number(adb: &Adb, target: &Target) -> Option<String> {
+    let number = adb.shell(&target.serial, "getprop ro.serialno").ok()?.trim().to_owned();
+    (!number.is_empty()).then_some(number)
 }
 
 fn lookup(adb: &Adb) -> Vec<AdvertisedPhone> {
@@ -307,15 +317,22 @@ fn automatic(adb: &Adb, devices: &[AdbDevice], prefs: &ConnectionPrefs) -> Resul
 /// The first direct route that works: `candidates` in order, then a phone
 /// advertising itself on this network. A relayed one is the last resort.
 fn wireless(adb: &Adb, devices: &[AdbDevice], candidates: Vec<(String, Via)>) -> Result<Target, String> {
-    let mut relayed = None;
+    let mut relayed: Option<Target> = None;
     let mut last_error = None;
+    let mut router_error = None;
     for (address, via) in candidates {
         match connect_checked(adb, devices, &address, via) {
             // Kept in case nothing direct answers: relays work anywhere, but add delay.
             Ok(target) if target.via == Via::TailscaleRelay => {
                 relayed.get_or_insert(target);
             }
-            Ok(target) => return Ok(target),
+            Ok(target) => match &relayed {
+                // adb also lists other devices paired with this Mac.
+                Some(relay) if serial_number(adb, relay) != serial_number(adb, &target) => {}
+                _ => return Ok(target),
+            },
+            // On most networks the router isn't the phone, so this explains nothing.
+            Err(error) if via == Via::Hotspot => router_error = Some(error),
             Err(error) => last_error = Some(error),
         }
     }
@@ -325,7 +342,7 @@ fn wireless(adb: &Adb, devices: &[AdbDevice], candidates: Vec<(String, Via)>) ->
     }
     advertised(adb, devices).map_err(|error| {
         // The user's own phone explains more than a stranger's on the same network.
-        let last_error = last_error.or(error);
+        let last_error = last_error.or(error).or(router_error);
         let tried = last_error.map(|error| format!(" ({error})")).unwrap_or_default();
         format!(
             "Couldn't find the phone{tried}. Plug it in with a USB cable, or set up a wireless \
@@ -679,7 +696,7 @@ mod tests {
              mdns) echo asked >> lookups; cat services ;;\n\
              connect) echo \"$2 device\" >> connected; echo \"connected to $2\" ;;\n\
              devices) cat connected ;;\n\
-             -s) echo R58 ;;\n\
+             -s) case \"$2\" in *TAB9*) [ \"$4\" = echo ] && echo ok || echo TAB9 ;; *) echo R58 ;; esac ;;\n\
              esac\n",
             dir.display()
         );
@@ -737,9 +754,24 @@ mod tests {
     }
 
     #[test]
+    fn automatic_keeps_the_relay_when_adb_lists_another_device() {
+        let (_relay, relay) = listening();
+        let tablet = "adb-TAB9-xyz._adb-tls-connect._tcp".to_owned();
+        let listed = AdbDevice { serial: tablet.clone(), state: "device".into(), model: None, usb: false };
+        let (adb, dir) = advertising_adb("listed", None);
+        let candidates = vec![(relay, Via::TailscaleRelay), (tablet.clone(), Via::Wifi)];
+        assert_eq!(wireless(&adb, std::slice::from_ref(&listed), candidates).map(|t| t.via), Ok(Via::TailscaleRelay));
+        let alone = wireless(&adb, &[listed], vec![(tablet.clone(), Via::Wifi)]);
+        assert_eq!(alone, Ok(Target { serial: tablet, via: Via::Wifi }));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn automatic_waits_for_adb_to_discover_the_phone() {
         let (_phone, address) = listening();
-        let (adb, dir) = advertising_adb("late", None);
+        let (closed, stranger) = listening();
+        drop(closed);
+        let (adb, dir) = advertising_adb("late", Some(("X1", &stranger)));
         let services = dir.join("services");
         let late = address.clone();
         let discovery = thread::spawn(move || {
@@ -759,6 +791,9 @@ mod tests {
         let (adb, dir) = advertising_adb("stranger", Some(("X1", &stranger)));
         let error = wireless(&adb, &[], vec![(own.clone(), Via::Wifi)]).unwrap_err();
         assert!(error.contains(&own) && !error.contains(&stranger), "{error}");
+
+        let error = wireless(&adb, &[], vec![(own.clone(), Via::Hotspot)]).unwrap_err();
+        assert!(error.contains(&stranger) && !error.contains(&own), "a router that isn't the phone: {error}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
