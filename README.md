@@ -245,6 +245,7 @@ adb shell pm grant dev.abin.phonebridge.companion android.permission.WRITE_SECUR
 
 Open the app and switch it on. On each new network, Android asks once whether
 to allow Wireless debugging there; choose **Always allow** on networks you trust.
+To turn Wireless debugging off while on Wi-Fi, switch the app off first.
 
 ### Checking a phone without the app
 

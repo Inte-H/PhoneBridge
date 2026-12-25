@@ -45,8 +45,11 @@ rm -rf "$OUT"
 mkdir -p "$OUT/test" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
 "$JAVA_HOME/bin/javac" --release 11 -d "$OUT/test" \
-  "$APP/src/dev/abin/phonebridge/companion/Status.java" "$APP"/test/dev/abin/phonebridge/companion/*Test.java
-"$JAVA_HOME/bin/java" -cp "$OUT/test" dev.abin.phonebridge.companion.StatusTest
+  "$APP/src/dev/abin/phonebridge/companion/Status.java" \
+  "$APP/src/dev/abin/phonebridge/companion/Drops.java" "$APP"/test/dev/abin/phonebridge/companion/*Test.java
+for test in "$APP"/test/dev/abin/phonebridge/companion/*Test.java; do
+  "$JAVA_HOME/bin/java" -cp "$OUT/test" "dev.abin.phonebridge.companion.$(basename "$test" .java)"
+done
 
 "$TOOLS/aapt2" compile --dir "$APP/res" -o "$OUT/res.zip"
 "$TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest "$APP/AndroidManifest.xml" --java "$OUT/gen" \

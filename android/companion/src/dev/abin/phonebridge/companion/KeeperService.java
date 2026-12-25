@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.database.ContentObserver;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -16,20 +17,13 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 
-/** Turns Wireless debugging on each time the phone joins Wi-Fi. */
+/** Turns Wireless debugging on when the phone joins Wi-Fi, and again if it drops there. */
 public final class KeeperService extends Service {
     private static final String CHANNEL = "keeper";
     private static final int NOTIFICATION = 1;
     private static final long SETTLE_MS = 1_000;
-    /** On a network not allowed yet, Android switches back off at once and asks. */
-    private static final long ACCEPTED_MS = 1_000;
-    /**
-     * Android also turns the setting off when it notices the previous network
-     * is gone, which can come after the new one is up.
-     */
-    private static final long RECHECK_MS = 5_000;
-
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ConnectivityManager.NetworkCallback wifi = new ConnectivityManager.NetworkCallback() {
         @Override
@@ -37,6 +31,16 @@ public final class KeeperService extends Service {
             turnOnSoon();
         }
     };
+    private final ContentObserver setting = new ContentObserver(handler) {
+        @Override
+        public void onChange(boolean selfChange) {
+            onSettingChanged();
+        }
+    };
+    private final Runnable turnOn = this::turnOn;
+    private final Drops drops = new Drops();
+    /** Whether the last try was missing a permission or Developer options. */
+    private boolean blocked;
     private WirelessDebugging debugging;
 
     static void start(Context context) {
@@ -58,16 +62,21 @@ public final class KeeperService extends Service {
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build();
         getSystemService(ConnectivityManager.class).registerNetworkCallback(request, wifi, handler);
+        getContentResolver().registerContentObserver(WirelessDebugging.settingUri(), false, setting);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (blocked && debugging.status() == Status.READY) {
+            turnOnSoon();
+        }
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(wifi);
+        getContentResolver().unregisterContentObserver(setting);
         handler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
@@ -78,18 +87,23 @@ public final class KeeperService extends Service {
     }
 
     private void turnOnSoon() {
-        handler.removeCallbacksAndMessages(null);
-        handler.postDelayed(this::turnOn, SETTLE_MS);
+        handler.removeCallbacks(turnOn);
+        handler.postDelayed(turnOn, SETTLE_MS);
     }
 
     private void turnOn() {
-        debugging.turnOnIfReady();
-        handler.postDelayed(() -> {
-            // Trying again while Android is asking would restart its prompt.
-            if (debugging.status() == Status.ON) {
-                handler.postDelayed(debugging::turnOnIfReady, RECHECK_MS);
-            }
-        }, ACCEPTED_MS);
+        Status status = debugging.status();
+        blocked = status == Status.NEEDS_PERMISSION || status == Status.NEEDS_DEVELOPER_OPTIONS;
+        if (status == Status.READY) {
+            drops.turnedOn(SystemClock.elapsedRealtime());
+            debugging.turnOn();
+        }
+    }
+
+    private void onSettingChanged() {
+        if (debugging.status() == Status.READY && drops.shouldUndo(SystemClock.elapsedRealtime())) {
+            turnOnSoon();
+        }
     }
 
     private void showNotification() {

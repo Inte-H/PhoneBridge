@@ -17,6 +17,7 @@ public final class MainActivity extends Activity {
     private WirelessDebugging debugging;
     private TextView status;
     private TextView command;
+    private Status shown;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -85,6 +86,10 @@ public final class MainActivity extends Activity {
     private void refresh() {
         handler.removeCallbacksAndMessages(null);
         Status now = debugging.status();
+        if (now == Status.READY && shown != now && shown != null) {
+            KeeperService.start(this);
+        }
+        shown = now;
         status.setText(describe(now));
         command.setVisibility(now == Status.NEEDS_PERMISSION ? TextView.VISIBLE : TextView.GONE);
         handler.postDelayed(this::refresh, REFRESH_MS);

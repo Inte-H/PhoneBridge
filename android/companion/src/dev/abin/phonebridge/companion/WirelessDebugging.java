@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.provider.Settings;
 
 /** The user's choice, and Android's own Wireless debugging setting. */
@@ -33,10 +34,12 @@ final class WirelessDebugging {
                 isSet(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED), isSet(SETTING));
     }
 
-    void turnOnIfReady() {
-        if (status() == Status.READY) {
-            Settings.Global.putInt(context.getContentResolver(), SETTING, 1);
-        }
+    void turnOn() {
+        Settings.Global.putInt(context.getContentResolver(), SETTING, 1);
+    }
+
+    static Uri settingUri() {
+        return Settings.Global.getUriFor(SETTING);
     }
 
     private boolean isSet(String setting) {
