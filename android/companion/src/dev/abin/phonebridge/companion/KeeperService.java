@@ -108,6 +108,8 @@ public final class KeeperService extends Service {
         boolean dropped = drops.changed(debugging.isOn(), SystemClock.elapsedRealtime());
         if (isBlocked(status)) {
             blocked = true;
+        } else if (status == Status.ON) {
+            blocked = false;
         } else if (status == Status.READY && (dropped || blocked)) {
             turnOnSoon();
         }

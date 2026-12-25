@@ -14,7 +14,11 @@ public final class DropsTest {
         drops.changed(true, 4_400);
         check(drops.changed(false, 4_500), "undoes a drop soon after joining a network");
         check(!drops.changed(false, 9_000), "undoes it once");
-        System.out.println("DropsTest: 5 passed");
+        drops.changed(true, 10_000);
+        check(!drops.changed(false, 10_700), "doesn't keep answering refusals reported late");
+        drops.changed(true, 20_000);
+        check(drops.changed(false, 90_000), "undoes a later drop");
+        System.out.println("DropsTest: 7 passed");
     }
 
     private static void check(boolean ok, String what) {
