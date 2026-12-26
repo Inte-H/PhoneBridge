@@ -705,6 +705,7 @@ function renderAudioSettings() {
   $("microphone").replaceChildren(...deviceOptions(microphones, settings.microphone));
   $("speaker").replaceChildren(...deviceOptions(speakers, settings.speaker));
   $("mute-phone-mic").checked = settings.mutePhoneMic;
+  $("mute-phone-sound").checked = settings.mutePhoneSound;
   $("remote-calls").checked = settings.remoteCalls;
   $("ringtone").checked = settings.ringtone;
   $("ringtone-fields").classList.toggle("disabled", !settings.ringtone);
@@ -728,6 +729,7 @@ function chosenAudioSettings() {
     microphone: $("microphone").value || null,
     speaker: $("speaker").value || null,
     mutePhoneMic: $("mute-phone-mic").checked,
+    mutePhoneSound: $("mute-phone-sound").checked,
     ringtone: $("ringtone").checked,
     ringerDevice: $("ringer-device").value || null,
     remoteCalls: $("remote-calls").checked,
@@ -849,7 +851,8 @@ function wireEvents() {
 
   $("settings-button").addEventListener("click", openSettings);
   const audioFields = [
-    "call-audio", "connection-mode", "custom-address", "microphone", "speaker", "mute-phone-mic", "remote-calls",
+    "call-audio", "connection-mode", "custom-address", "microphone", "speaker", "mute-phone-mic",
+    "mute-phone-sound", "remote-calls",
   ];
   for (const id of [...audioFields, "ringtone", "ringer-device"]) {
     $(id).addEventListener("change", saveAudioSettings);

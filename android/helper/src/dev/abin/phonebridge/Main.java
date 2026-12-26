@@ -1,5 +1,10 @@
 package dev.abin.phonebridge;
 
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+
 /**
  * PhoneBridge's phone-side helper. The Mac app pushes it over adb and runs it
  * as the shell user with app_process, the way scrcpy runs its server, so
@@ -7,8 +12,9 @@ package dev.abin.phonebridge;
  * it instead, as the same user, with serve-stdio:
  *
  * <pre>
- * app_process / dev.abin.phonebridge.Main serve SOCKET PREBUFFER_MS [mute-mic]
- * app_process / dev.abin.phonebridge.Main serve-stdio PREBUFFER_MS [mute-mic]
+ * app_process / dev.abin.phonebridge.Main serve SOCKET PREBUFFER_MS [mute-mic] [mute-sound]
+ * app_process / dev.abin.phonebridge.Main serve-stdio PREBUFFER_MS [mute-mic] [mute-sound]
+ * app_process / dev.abin.phonebridge.Main unmute
  * app_process / dev.abin.phonebridge.Main info
  * app_process / dev.abin.phonebridge.Main tone [seconds]
  * app_process / dev.abin.phonebridge.Main calls [seconds]
@@ -41,16 +47,18 @@ public final class Main {
         switch (command) {
             case "serve":
                 if (args.length < 3) {
-                    throw new IllegalArgumentException("usage: serve SOCKET PREBUFFER_MS [mute-mic]");
+                    throw new IllegalArgumentException("usage: serve SOCKET PREBUFFER_MS [mute-mic] [mute-sound]");
                 }
-                boolean muteMic = args.length > 3 && args[3].equals("mute-mic");
-                AudioServer.serve(args[1], Integer.parseInt(args[2]), muteMic);
+                AudioServer.serve(args[1], Integer.parseInt(args[2]), mutes(args));
                 break;
             case "serve-stdio":
                 if (args.length < 2) {
-                    throw new IllegalArgumentException("usage: serve-stdio PREBUFFER_MS [mute-mic]");
+                    throw new IllegalArgumentException("usage: serve-stdio PREBUFFER_MS [mute-mic] [mute-sound]");
                 }
-                AudioServer.serveStdio(Integer.parseInt(args[1]), args.length > 2 && args[2].equals("mute-mic"));
+                AudioServer.serveStdio(Integer.parseInt(args[1]), mutes(args));
+                break;
+            case "unmute":
+                DeviceMute.liftAll();
                 break;
             case "info":
                 Diagnostics.info();
@@ -62,7 +70,19 @@ public final class Main {
                 Diagnostics.calls(args.length > 1 ? Integer.parseInt(args[1]) : 5);
                 break;
             default:
-                throw new IllegalArgumentException("usage: serve | serve-stdio | info | tone | calls");
+                throw new IllegalArgumentException("usage: serve | serve-stdio | unmute | info | tone | calls");
         }
+    }
+
+    private static Set<DeviceMute.Part> mutes(String[] args) {
+        List<String> options = Arrays.asList(args);
+        Set<DeviceMute.Part> parts = EnumSet.noneOf(DeviceMute.Part.class);
+        if (options.contains("mute-mic")) {
+            parts.add(DeviceMute.Part.MIC);
+        }
+        if (options.contains("mute-sound")) {
+            parts.add(DeviceMute.Part.SOUND);
+        }
+        return parts;
     }
 }

@@ -8,12 +8,14 @@ import android.net.LocalSocket;
 import android.os.SystemClock;
 
 import java.io.BufferedOutputStream;
+import java.io.Closeable;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 
 /**
  * Serves call audio to the Mac over an abstract local socket, reached through
@@ -37,7 +39,7 @@ final class AudioServer {
     private AudioServer() {
     }
 
-    static void serve(String socketName, int prebufferMs, boolean muteMic) throws Exception {
+    static void serve(String socketName, int prebufferMs, Set<DeviceMute.Part> mutes) throws Exception {
         LocalServerSocket server = new LocalServerSocket(socketName);
         exitUnlessConnectedWithin(ACCEPT_TIMEOUT_MS);
         System.out.println("READY " + Protocol.VERSION);
@@ -47,21 +49,24 @@ final class AudioServer {
         server.close();
 
         try {
-            run(new Protocol.Channel(client.getInputStream(), client.getOutputStream()), prebufferMs, muteMic);
+            run(new Protocol.Channel(client.getInputStream(), client.getOutputStream()), prebufferMs, mutes);
         } finally {
             client.close();
         }
     }
 
-    static void serveStdio(int prebufferMs, boolean muteMic) throws Exception {
+    static void serveStdio(int prebufferMs, Set<DeviceMute.Part> mutes) throws Exception {
         run(new Protocol.Channel(new FileInputStream(FileDescriptor.in),
-                new BufferedOutputStream(new FileOutputStream(FileDescriptor.out))), prebufferMs, muteMic);
+                new BufferedOutputStream(new FileOutputStream(FileDescriptor.out))), prebufferMs, mutes);
     }
 
-    private static void run(Protocol.Channel channel, int prebufferMs, boolean muteMic) throws Exception {
+    private static void run(Protocol.Channel channel, int prebufferMs, Set<DeviceMute.Part> mutes) throws Exception {
         channel.sendText(Protocol.HELLO, "PhoneBridge " + Protocol.VERSION + " "
                 + Protocol.SAMPLE_RATE + " " + Protocol.FRAME_MS);
-        CallWatcher watcher = new CallWatcher(channel, prebufferMs, muteMic);
+        // A helper killed together with its guard may have left the phone muted. If the mutes
+        // are another Mac's instead, its helper sets them again within DeviceMute.REFRESH_MS.
+        DeviceMute.liftAll();
+        CallWatcher watcher = new CallWatcher(channel, prebufferMs, mutes);
         PhoneCalls calls = startPhoneCalls(channel);
         try {
             watcher.start();
@@ -140,15 +145,15 @@ final class AudioServer {
     private static final class CallWatcher implements Runnable {
         private final Protocol.Channel channel;
         private final int prebufferMs;
-        private final boolean muteMic;
+        private final Set<DeviceMute.Part> mutes;
         private volatile boolean running = true;
         private volatile LiveCall live;
         private Thread thread;
 
-        CallWatcher(Protocol.Channel channel, int prebufferMs, boolean muteMic) {
+        CallWatcher(Protocol.Channel channel, int prebufferMs, Set<DeviceMute.Part> mutes) {
             this.channel = channel;
             this.prebufferMs = prebufferMs;
-            this.muteMic = muteMic;
+            this.mutes = mutes;
         }
 
         void start() {
@@ -170,13 +175,13 @@ final class AudioServer {
                 while (running) {
                     boolean inCall = isCallMode(audio.getMode());
                     if (inCall && live == null) {
-                        live = LiveCall.open(channel, prebufferMs, muteMic);
+                        live = LiveCall.open(channel, prebufferMs, mutes);
                         channel.sendText(Protocol.CALL, "1");
                     } else if (!inCall && live != null) {
                         closeLive();
                         channel.sendText(Protocol.CALL, "0");
                     } else if (live != null) {
-                        live.followMac(SystemClock.elapsedRealtime());
+                        live.mutes.follow(SystemClock.elapsedRealtime());
                     }
                     Thread.sleep(MODE_POLL_MS);
                 }
@@ -220,20 +225,18 @@ final class AudioServer {
         private final Downlink downlink;
         private final int prefillFrames;
         private final int bufferBytes;
-        /** Set when the "mute the phone's own microphone" setting is on. */
-        private final PhoneMic phoneMic;
+        private final PhoneMutes mutes;
         private final UplinkRecovery recovery = new UplinkRecovery();
-        private boolean micProblemReported;
         private AudioTrack track;
         private long frames;
         private boolean closed;
 
-        private LiveCall(Protocol.Channel channel, int prebufferMs, boolean muteMic) {
+        private LiveCall(Protocol.Channel channel, int prebufferMs, Set<DeviceMute.Part> muted) {
             this.channel = channel;
-            this.downlink = new Downlink(channel);
+            this.mutes = new PhoneMutes(new MutedPhone(channel), muted);
+            this.downlink = new Downlink(channel, mutes);
             this.prefillFrames = Math.max(1, prebufferMs / Protocol.FRAME_MS);
             this.bufferBytes = Math.max(Protocol.FRAME_BYTES * 6, prefillFrames * Protocol.FRAME_BYTES * 2);
-            this.phoneMic = muteMic ? new PhoneMic() : null;
             try {
                 track = CallAudio.openUplink(bufferBytes);
             } catch (Exception error) {
@@ -242,34 +245,10 @@ final class AudioServer {
             }
         }
 
-        static LiveCall open(Protocol.Channel channel, int prebufferMs, boolean muteMic) {
-            LiveCall call = new LiveCall(channel, prebufferMs, muteMic);
+        static LiveCall open(Protocol.Channel channel, int prebufferMs, Set<DeviceMute.Part> mutes) {
+            LiveCall call = new LiveCall(channel, prebufferMs, mutes);
             call.downlink.start();
             return call;
-        }
-
-        /** Mutes the phone's own microphone while the Mac's audio goes into the call. */
-        void followMac(long now) {
-            if (phoneMic == null) {
-                return;
-            }
-            PhoneMic.Step step = phoneMic.next(now);
-            if (step != PhoneMic.Step.NONE) {
-                setPhoneMicMuted(step == PhoneMic.Step.MUTE);
-            }
-        }
-
-        private void setPhoneMicMuted(boolean muted) {
-            try {
-                PhoneMic.apply(muted);
-            } catch (Exception error) {
-                if (!muted) {
-                    System.out.println("ERROR unmuting the phone microphone: " + describe(error));
-                } else if (!micProblemReported) {
-                    micProblemReported = true;
-                    sendQuietly(channel, Protocol.ERROR, "mute: " + describe(error));
-                }
-            }
         }
 
         synchronized void uplink(byte[] pcm) {
@@ -287,9 +266,7 @@ final class AudioServer {
                 }
                 return;
             }
-            if (phoneMic != null) {
-                phoneMic.heardMac(SystemClock.elapsedRealtime());
-            }
+            mutes.heardMac(SystemClock.elapsedRealtime());
             frames++;
             if (frames == prefillFrames) {
                 track.play();
@@ -322,9 +299,34 @@ final class AudioServer {
                 track.release();
                 track = null;
             }
-            if (phoneMic != null && phoneMic.isMuted()) {
-                setPhoneMicMuted(false);
+            try {
+                mutes.close();
+            } catch (IOException error) {
+                System.out.println("ERROR unmuting the phone: " + describe(error));
             }
+        }
+    }
+
+    private static final class MutedPhone implements PhoneMutes.Phone {
+        private final Protocol.Channel channel;
+
+        MutedPhone(Protocol.Channel channel) {
+            this.channel = channel;
+        }
+
+        @Override
+        public void apply(DeviceMute.Part part, boolean muted) throws Exception {
+            DeviceMute.apply(part, muted);
+        }
+
+        @Override
+        public Closeable guard() throws IOException {
+            return new MuteGuard(MuteGuard.LIFT);
+        }
+
+        @Override
+        public void refused(DeviceMute.Part part, Exception error) {
+            sendQuietly(channel, Protocol.ERROR, part.problem + describe(error));
         }
     }
 
@@ -339,12 +341,14 @@ final class AudioServer {
     /** Captures the caller's voice and sends it to the Mac. */
     private static final class Downlink implements Runnable {
         private final Protocol.Channel channel;
+        private final PhoneMutes mutes;
         private volatile boolean running = true;
         private volatile AudioRecord record;
         private Thread thread;
 
-        Downlink(Protocol.Channel channel) {
+        Downlink(Protocol.Channel channel, PhoneMutes mutes) {
             this.channel = channel;
+            this.mutes = mutes;
         }
 
         void start() {
@@ -368,6 +372,7 @@ final class AudioServer {
                     }
                     if (read > 0) {
                         channel.send(Protocol.DOWNLINK, frame, read);
+                        mutes.sentToMac(SystemClock.elapsedRealtime(), frame, read);
                     }
                 }
             } catch (Exception error) {

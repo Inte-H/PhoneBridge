@@ -97,8 +97,8 @@ impl PairedLink {
     }
 
     /// Has the phone start its helper; the helper's frames follow.
-    pub(crate) fn serve(&self, buffer_ms: u32, mute_phone_mic: bool) -> Result<TlsLink, PairedError> {
-        self.request(&format!("serve {buffer_ms}{}", if mute_phone_mic { " mute-mic" } else { "" }))
+    pub(crate) fn serve(&self, buffer_ms: u32, options: &str) -> Result<TlsLink, PairedError> {
+        self.request(&format!("serve {buffer_ms}{options}"))
     }
 
     fn request(&self, text: &str) -> Result<TlsLink, PairedError> {

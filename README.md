@@ -53,7 +53,8 @@ Android's microphone mute can't take the phone's microphone out, because
 Telecom passes it on to the modem, which then mutes the whole call, the Mac
 included. So on Qualcomm phones the helper asks the audio driver to mute just
 the microphone (its uplink "device mute"), and only while the Mac's audio
-keeps arriving.
+keeps arriving. It silences the phone's earpiece or speaker the same way (the
+downlink "device mute"), which leaves the sound captured for the Mac alone.
 
 When Bluetooth isn't connected, the same helper stands in for it: it reports
 the phone's calls (Android's call states and the other party's number) in the
@@ -165,9 +166,16 @@ use this on networks you trust.
   as the Mac's audio stops: when you turn **Mac audio** off, when the call
   ends, or when the Mac sleeps or loses the connection. This relies on the
   audio driver of Qualcomm (Snapdragon) phones; other phones keep their
-  microphone on, so keep the phone away from you. Turn it off with **Mute the
+  microphone on, and so does the Galaxy S26 Ultra, whose driver refuses this
+  part, so keep the phone away from you. Turn it off with **Mute the
   phone's own microphone while this Mac carries the call** in **Settings ›
   Call audio on this Mac**.
+- The phone itself stays silent while the Mac carries a call, and gets its
+  sound back in the same cases. This too relies on Qualcomm's audio driver.
+  Turn it off with **Silence the phone while this Mac carries the call** in the
+  same place. If USB or Wireless debugging is switched off in the middle of
+  such a call, the phone can stay silent in later calls until PhoneBridge
+  connects to it again or it restarts.
 - **Sounds:** PhoneBridge rings on the Mac for incoming calls until you answer,
   decline or miss them, and plays a soft double beep during a call through the
   Mac when another call is waiting. Choose the speaker it rings on, play the

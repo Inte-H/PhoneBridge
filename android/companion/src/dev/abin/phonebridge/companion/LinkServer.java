@@ -14,8 +14,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -38,7 +40,8 @@ import javax.net.ssl.X509TrustManager;
  * handshake, except while a pairing code is open; then it can only pair.
  *
  * <p>The Mac sends one request frame ({@code 'R'}), in the helper's framing:
- * {@code pair SECRET NAME}, {@code info}, or {@code serve PREBUFFER_MS [mute-mic]}.
+ * {@code pair SECRET NAME}, {@code info}, or
+ * {@code serve PREBUFFER_MS [mute-mic] [mute-sound]}.
  * After {@code serve}, the helper's own frames flow both ways.
  */
 final class LinkServer implements Closeable {
@@ -49,6 +52,7 @@ final class LinkServer implements Closeable {
     private static final int MAX_REQUEST = 512;
     private static final int MAX_NAME = 64;
     private static final int MAX_PREBUFFER_MS = 1_000;
+    private static final List<String> HELPER_OPTIONS = Arrays.asList("mute-mic", "mute-sound");
     private static final int REQUEST_TIMEOUT_MS = 10_000;
     /** The Mac says something at least every ten seconds; one that left without a word is let go. */
     private static final int SILENCE_LIMIT_MS = 45_000;
@@ -217,13 +221,19 @@ final class LinkServer implements Closeable {
 
     /** Rebuilt from its parts, since it ends up in a root shell's command line. */
     static String helperArguments(String request) {
-        String[] parts = request.split(" ");
-        int prebufferMs = parts.length > 1 ? Integer.parseInt(parts[1]) : -1;
-        boolean muteMic = parts.length == 3 && parts[2].equals("mute-mic");
-        if (prebufferMs < 0 || prebufferMs > MAX_PREBUFFER_MS || parts.length > (muteMic ? 3 : 2)) {
+        List<String> parts = Arrays.asList(request.split(" "));
+        int prebufferMs = parts.size() > 1 ? Integer.parseInt(parts.get(1)) : -1;
+        if (prebufferMs < 0 || prebufferMs > MAX_PREBUFFER_MS) {
             throw new IllegalArgumentException("bad request");
         }
-        return "serve-stdio " + prebufferMs + (muteMic ? " mute-mic" : "");
+        StringBuilder arguments = new StringBuilder("serve-stdio ").append(prebufferMs);
+        for (String option : parts.subList(2, parts.size())) {
+            if (!HELPER_OPTIONS.contains(option)) {
+                throw new IllegalArgumentException("bad request");
+            }
+            arguments.append(' ').append(option);
+        }
+        return arguments.toString();
     }
 
     private void carry(SSLSocket socket, String mac, String arguments) throws IOException {
@@ -299,7 +309,7 @@ final class LinkServer implements Closeable {
                 copy(socket.getInputStream(), helper.getOutputStream());
             } catch (IOException ended) {
             }
-            // The helper gives the phone's microphone back and exits when its input closes.
+            // The helper gives the phone's microphone and sound back and exits when its input closes.
             closeQuietly(helper.getOutputStream());
             closeQuietly(socket);
             try {
@@ -310,7 +320,7 @@ final class LinkServer implements Closeable {
             helper.destroy();
         }
 
-        /** Waits for the old helper, which would otherwise unmute the microphone the new one muted. */
+        /** Waits for the old helper, which would otherwise unmute what the new one muted. */
         void end() {
             closeQuietly(socket);
             try {

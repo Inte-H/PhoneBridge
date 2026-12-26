@@ -56,7 +56,7 @@ done
 
 "$TOOLS/aapt2" compile --dir "$APP/res" -o "$OUT/res.zip"
 "$TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest "$APP/AndroidManifest.xml" --java "$OUT/gen" \
-  --min-sdk-version "$MIN_API" --target-sdk-version 36 --version-code 2 --version-name 0.2.0 \
+  --min-sdk-version "$MIN_API" --target-sdk-version 36 --version-code 3 --version-name 0.3.0 \
   -o "$OUT/unsigned.apk" "$OUT/res.zip"
 # Stand-ins for system APIs the public SDK leaves out: compiled against, never packaged.
 "$JAVA_HOME/bin/javac" -nowarn --release 11 -cp "$ANDROID_JAR" -d "$OUT/stubs" $(find "$HELPER/stubs" -name '*.java')

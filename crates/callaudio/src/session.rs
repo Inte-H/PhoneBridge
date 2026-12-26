@@ -42,6 +42,17 @@ pub struct SessionConfig {
     pub microphone: Option<String>,
     pub speaker: Option<String>,
     pub mute_phone_mic: bool,
+    pub mute_phone_sound: bool,
+}
+
+impl SessionConfig {
+    /// What the helper's `serve` takes after the buffer size.
+    fn helper_options(&self) -> String {
+        [(self.mute_phone_mic, " mute-mic"), (self.mute_phone_sound, " mute-sound")]
+            .into_iter()
+            .filter_map(|(on, option)| on.then_some(option))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -108,7 +119,7 @@ impl Session {
     }
 
     /// The Mute button: the call gets silence from this Mac instead of the
-    /// microphone. The phone's own audio is left alone. Each call starts unmuted.
+    /// microphone. The phone's own audio isn't affected. Each call starts unmuted.
     pub fn set_muted(&self, muted: bool) {
         self.muted.store(muted, Ordering::SeqCst);
     }
@@ -277,7 +288,7 @@ fn open_link(
     let mut paired_error = None;
     if let (ConnectionMode::Automatic, Some(paired)) = (config.prefs.mode, &config.paired) {
         events(SessionEvent::Connecting { step: format!("Finding {}…", paired.phone.name) });
-        let opened = paired.serve(Via::Paired.buffer_ms(), config.mute_phone_mic).and_then(|mut link| {
+        let opened = paired.serve(Via::Paired.buffer_ms(), &config.helper_options()).and_then(|mut link| {
             greet(&mut link)?;
             Ok::<_, PairedError>(link)
         });
@@ -311,7 +322,7 @@ fn open_adb_link(
     }
     let via = target.via;
     events(SessionEvent::Connecting { step: format!("Connecting over {}…", via.label()) });
-    let helper = HelperProcess::start(adb, &target.serial, via.buffer_ms(), config.mute_phone_mic)?;
+    let helper = HelperProcess::start(adb, &target.serial, via.buffer_ms(), &config.helper_options())?;
     let link = connect(helper.port)?;
     Ok(Some((Link::Adb(link), via, Some(helper))))
 }
@@ -534,6 +545,8 @@ fn explain_phone_error(message: &str) -> String {
             "The phone's own microphone couldn't be muted, so the caller may hear it too ({}).",
             detail.trim()
         )
+    } else if let Some(detail) = message.strip_prefix("sound:") {
+        format!("The phone couldn't be silenced, so the call may also play on it ({}).", detail.trim())
     } else {
         format!("The phone helper reported: {message}")
     }
@@ -567,7 +580,24 @@ mod tests {
         assert!(explain_phone_error("uplink: no telephony tx").contains("can't hear the Mac"));
         assert!(explain_phone_error("downlink: denied").contains("caller's voice"));
         assert!(explain_phone_error("mute: denied").contains("couldn't be muted"));
+        assert!(explain_phone_error("sound: denied").contains("may also play on it"));
         assert!(explain_phone_error("other").contains("other"));
+    }
+
+    #[test]
+    fn asks_the_helper_for_the_mutes_that_are_on() {
+        let config = |mic, sound| SessionConfig {
+            adb: Err(String::new()),
+            paired: None,
+            prefs: ConnectionPrefs::default(),
+            microphone: None,
+            speaker: None,
+            mute_phone_mic: mic,
+            mute_phone_sound: sound,
+        };
+        assert_eq!(config(true, true).helper_options(), " mute-mic mute-sound");
+        assert_eq!(config(false, true).helper_options(), " mute-sound");
+        assert_eq!(config(false, false).helper_options(), "");
     }
 
     /// 20 ms of a 440 Hz tone at the link's rate.
@@ -682,6 +712,7 @@ mod tests {
                 microphone: None,
                 speaker: None,
                 mute_phone_mic: false,
+                mute_phone_sound: false,
             };
             open_link(&config, &AtomicBool::new(false), &collecting_events().0).err().unwrap()
         };

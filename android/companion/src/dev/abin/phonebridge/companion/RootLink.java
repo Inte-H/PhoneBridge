@@ -37,6 +37,7 @@ final class RootLink implements LinkServer.Phone {
     private static final String SERVICE = "_phonebridge._tcp";
     private static final String WANTED = "root_link";
     private static final long ROOT_CHECK_SECONDS = 20;
+    private static final long UNMUTE_SECONDS = 5;
     private static RootLink instance;
 
     private final Context context;
@@ -48,6 +49,7 @@ final class RootLink implements LinkServer.Phone {
 
     private Identity identity;
     private boolean running;
+    private boolean unmuted;
     private final Map<Network, InetAddress> networks = new LinkedHashMap<>();
     private Network network;
     private InetAddress address;
@@ -174,6 +176,10 @@ final class RootLink implements LinkServer.Phone {
             state = State.NO_ROOT;
             return;
         }
+        if (!unmuted) {
+            unmuted = true;
+            unmute();
+        }
         if (address == null) {
             state = State.WAITING_FOR_WIFI;
             return;
@@ -191,6 +197,18 @@ final class RootLink implements LinkServer.Phone {
             Log.e(TAG, "Couldn't start listening", error);
             closeServer();
             state = State.FAILED;
+        }
+    }
+
+    /** Android may have killed this app in the middle of a Mac's call, the helper included. */
+    private void unmute() {
+        try {
+            // Before a Mac can connect and mute it again.
+            startHelper("unmute").waitFor(UNMUTE_SECONDS, TimeUnit.SECONDS);
+        } catch (IOException noSu) {
+            Log.w(TAG, "Couldn't make sure the phone isn't muted", noSu);
+        } catch (InterruptedException stopping) {
+            Thread.currentThread().interrupt();
         }
     }
 

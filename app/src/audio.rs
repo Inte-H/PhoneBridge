@@ -32,6 +32,8 @@ pub struct AudioSettings {
     pub microphone: Option<String>,
     pub speaker: Option<String>,
     pub mute_phone_mic: bool,
+    #[serde(default = "on")]
+    pub mute_phone_sound: bool,
     /// Ring on this Mac for incoming calls, on `ringer_device`.
     #[serde(default = "on")]
     pub ringtone: bool,
@@ -58,6 +60,7 @@ impl AudioSettings {
             microphone: settings.microphone.clone(),
             speaker: settings.speaker.clone(),
             mute_phone_mic: settings.mute_phone_mic,
+            mute_phone_sound: settings.mute_phone_sound,
             ringtone: settings.ringtone,
             ringer_device: settings.ringer_device.clone(),
             remote_calls: settings.remote_calls,
@@ -89,6 +92,7 @@ impl AudioSettings {
             || self.microphone != settings.microphone
             || self.speaker != settings.speaker
             || self.mute_phone_mic != settings.mute_phone_mic
+            || self.mute_phone_sound != settings.mute_phone_sound
     }
 
     pub fn apply_to(self, settings: &mut Settings) {
@@ -98,6 +102,7 @@ impl AudioSettings {
         settings.microphone = self.microphone;
         settings.speaker = self.speaker;
         settings.mute_phone_mic = self.mute_phone_mic;
+        settings.mute_phone_sound = self.mute_phone_sound;
         settings.ringtone = self.ringtone;
         settings.ringer_device = self.ringer_device;
         settings.remote_calls = self.remote_calls;
@@ -304,6 +309,7 @@ impl CallAudio {
             microphone: settings.microphone.clone(),
             speaker: settings.speaker.clone(),
             mute_phone_mic: settings.mute_phone_mic,
+            mute_phone_sound: settings.mute_phone_sound,
         };
         self.session = Some(Session::start(config, move |event| on_event(generation, event)));
         Ok(())
@@ -414,11 +420,12 @@ mod tests {
     }
 
     #[test]
-    fn older_windows_leave_the_ringtone_on() {
+    fn older_windows_leave_newer_settings_on() {
         let sent = r#"{"enabled": true, "connectionMode": "automatic", "customAddress": null,
                        "microphone": null, "speaker": null, "mutePhoneMic": false}"#;
         let settings: AudioSettings = serde_json::from_str(sent).unwrap();
         assert!(settings.ringtone);
+        assert!(settings.mute_phone_sound);
         assert_eq!(settings.ringer_device, None);
     }
 

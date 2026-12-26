@@ -46,11 +46,11 @@ pub(crate) struct HelperProcess {
 }
 
 impl HelperProcess {
-    pub(crate) fn start(adb: &Adb, serial: &str, prebuffer_ms: u32, mute_phone_mic: bool) -> Result<Self, String> {
+    pub(crate) fn start(adb: &Adb, serial: &str, prebuffer_ms: u32, options: &str) -> Result<Self, String> {
         install(adb, serial)?;
         let socket = socket_name();
         let mut child = adb
-            .spawn_shell(serial, &serve_command(&socket, prebuffer_ms, mute_phone_mic))
+            .spawn_shell(serial, &serve_command(&socket, prebuffer_ms, options))
             .map_err(|error| format!("Couldn't start the phone helper: {error}"))?;
         let ready = watch_output(&mut child);
         let outcome = match ready.recv_timeout(READY_TIMEOUT) {
@@ -88,15 +88,10 @@ impl Drop for HelperProcess {
 }
 
 /// adbd hangs up on the helper when the adb connection drops. Ignoring that
-/// lets the helper notice the link closing and give a muted phone microphone
-/// back to the call before it exits.
-fn serve_command(socket: &str, prebuffer_ms: u32, mute_phone_mic: bool) -> String {
-    let mut command =
-        format!("trap '' HUP; CLASSPATH={REMOTE_JAR} app_process / {MAIN_CLASS} serve {socket} {prebuffer_ms}");
-    if mute_phone_mic {
-        command.push_str(" mute-mic");
-    }
-    command
+/// lets the helper notice the link closing and give the phone its muted
+/// microphone and sound back before it exits.
+fn serve_command(socket: &str, prebuffer_ms: u32, options: &str) -> String {
+    format!("trap '' HUP; CLASSPATH={REMOTE_JAR} app_process / {MAIN_CLASS} serve {socket} {prebuffer_ms}{options}")
 }
 
 fn stop_child(child: &mut Child) {
@@ -216,10 +211,10 @@ mod tests {
 
     #[test]
     fn serves_through_hang_ups() {
-        let command = serve_command("phonebridge-1-2", 100, true);
+        let command = serve_command("phonebridge-1-2", 100, " mute-mic");
         assert!(command.starts_with("trap '' HUP; "), "{command}");
         assert!(command.ends_with(&format!("{MAIN_CLASS} serve phonebridge-1-2 100 mute-mic")), "{command}");
-        assert!(serve_command("phonebridge-1-2", 60, false).ends_with("serve phonebridge-1-2 60"));
+        assert!(serve_command("phonebridge-1-2", 60, "").ends_with("serve phonebridge-1-2 60"));
     }
 
     #[test]

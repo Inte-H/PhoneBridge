@@ -39,6 +39,8 @@ pub struct Settings {
     /// Mute the phone's own mic while the Mac's audio goes into the call, so
     /// the caller hears only the Mac.
     pub mute_phone_mic: bool,
+    /// Keep the phone itself silent while the Mac carries the call.
+    pub mute_phone_sound: bool,
     /// Copy the phone's contacts over Bluetooth to show who's calling.
     pub contacts: bool,
     /// Ring on this Mac for incoming calls.
@@ -63,6 +65,7 @@ impl Default for Settings {
             microphone: None,
             speaker: None,
             mute_phone_mic: true,
+            mute_phone_sound: true,
             contacts: true,
             ringtone: true,
             ringer_device: None,

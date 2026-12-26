@@ -42,8 +42,8 @@ public final class LinkServerTest {
                 new InetSocketAddress(InetAddress.getLoopbackAddress(), 0))) {
             int port = server.port();
 
-            check(ask(port, macKey, "serve 100 mute-mic", "hello").equals("hello"), "carries a paired Mac's frames");
-            check(phone.started.equals("serve-stdio 100 mute-mic"), "starts the helper as asked");
+            check(ask(port, macKey, "serve 100 mute-mic mute-sound", "hello").equals("hello"), "carries a paired Mac's frames");
+            check(phone.started.equals("serve-stdio 100 mute-mic mute-sound"), "starts the helper as asked");
             check(ask(port, macKey, "info", "").startsWith("A"), "tells a paired Mac about the phone");
 
             phone.started = null;
@@ -65,7 +65,7 @@ public final class LinkServerTest {
 
             phone.started = null;
             for (String bad : new String[] {"serve 100;id", "serve 100 mute-mic;id", "serve -1", "serve 5000",
-                    "serve 100 other", "serve 100 mute-mic more", "id"}) {
+                    "serve 100 other", "serve 100 mute-mic more", "serve 100 mute-sound;id", "id"}) {
                 ask(port, macKey, bad, "");
                 check(phone.started == null, "never runs: " + bad);
             }
